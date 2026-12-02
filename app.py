@@ -10,19 +10,21 @@ Render (free tier) start command:
 
 Endpoints
 ---------
-GET    /               officer console (static/index.html)
+GET    /               identity verification web app (static/index.html)
 POST   /api/screen     run the 4-layer pipeline on document_image + live_selfie
 GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries
 GET    /api/health     liveness probe
-GET    /samples/...    synthetic test documents (auto-generated on startup if missing)
+GET    /api/samples    the five test cases for the UI's "Load Test Sample" menu
+GET    /samples/...    specimen test documents (generated at build, or on startup if missing)
 """
 
 from __future__ import annotations
 
 import io
 import os
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -48,40 +50,70 @@ DUPLICATE_FACE_THRESHOLD = float(os.environ.get("VERIBORDER_DUPLICATE_THRESHOLD"
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "TIFF", "MPO"}
 FORMAT_EXT = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif"}
 
-REQUIRED_SAMPLES = (
-    "01_valid_passport.jpg", "01_matching_selfie.jpg",
-    "02_tampered_dob_passport.jpg", "02_matching_selfie.jpg",
-    "03_blacklisted_passport.jpg", "03_matching_selfie.jpg",
-    "04_expired_passport.jpg", "04_matching_selfie.jpg",
-    "05_impersonator_selfie.jpg", "06_alias_passport.jpg",
+# The five "Load Test Sample" cases offered by the web UI
+SAMPLE_CASES = (
+    {"id": "valid", "label": "Valid Passport", "expected": "REAL",
+     "document": "01_valid_passport.jpg", "selfie": "01_matching_selfie.jpg"},
+    {"id": "tampered", "label": "Tampered DOB", "expected": "FAKE",
+     "document": "02_tampered_dob_passport.jpg", "selfie": "01_matching_selfie.jpg"},
+    {"id": "blacklisted", "label": "Blacklisted ID", "expected": "FAKE",
+     "document": "03_blacklisted_passport.jpg", "selfie": "03_matching_selfie.jpg"},
+    {"id": "expired", "label": "Expired Document", "expected": "FAKE",
+     "document": "04_expired_passport.jpg", "selfie": "04_matching_selfie.jpg"},
+    {"id": "impersonator", "label": "Impersonator Face", "expected": "FAKE",
+     "document": "01_valid_passport.jpg", "selfie": "05_impersonator_selfie.jpg"},
 )
+REQUIRED_SAMPLES = tuple(sorted({c["document"] for c in SAMPLE_CASES} | {c["selfie"] for c in SAMPLE_CASES}))
 
 os.makedirs(STATIC_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(SAMPLES_DIR, exist_ok=True)
+
+_samples_state: Dict[str, Any] = {"status": "unknown", "error": None, "attempted_at": 0.0}
+_samples_lock = threading.Lock()
+
+
+def _samples_present() -> bool:
+    return all(os.path.isfile(os.path.join(SAMPLES_DIR, f)) for f in REQUIRED_SAMPLES)
 
 
 def ensure_sample_docs() -> None:
-    """Create sample_docs/ with generate_samples.py when it is missing or incomplete."""
-    os.makedirs(SAMPLES_DIR, exist_ok=True)
-    missing = [f for f in REQUIRED_SAMPLES if not os.path.isfile(os.path.join(SAMPLES_DIR, f))]
-    if not missing:
-        return
+    """
+    Create sample_docs/ with generate_samples.py when it is missing or incomplete.
+    The Docker build normally does this already; this is the fallback for a build
+    that could not download the portrait photos. Runs in a background thread so
+    the server binds its port immediately even if the download is slow.
+    """
+    with _samples_lock:
+        if _samples_present():
+            _samples_state.update(status="ready", error=None)
+            return
+        if _samples_state["status"] == "generating":
+            return
+        _samples_state.update(status="generating", error=None, attempted_at=time.time())
     try:
         import generate_samples
 
         generate_samples.generate(SAMPLES_DIR)
-        print(f"[VeriBorder] Generated synthetic samples in {SAMPLES_DIR}")
-    except Exception as exc:  # noqa: BLE001 - the API must still start without demo files
-        print(f"[VeriBorder] WARNING: could not generate samples ({exc}); demo presets disabled")
+        ok = _samples_present()
+        _samples_state.update(status="ready" if ok else "unavailable",
+                              error=None if ok else "generator finished without every sample file")
+        print(f"[VeriBorder] Generated specimen samples in {SAMPLES_DIR}")
+    except Exception as exc:  # noqa: BLE001 - the API must still work without demo files
+        _samples_state.update(status="unavailable", error=str(exc))
+        print(f"[VeriBorder] WARNING: could not generate samples ({exc}); test samples disabled")
 
 
-ensure_sample_docs()
+if _samples_present():
+    _samples_state["status"] = "ready"
+else:
+    threading.Thread(target=ensure_sample_docs, name="sample-generator", daemon=True).start()
 
 PLACEHOLDER_INDEX = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VeriBorder AI</title></head>
-<body style="font-family:system-ui;background:#0b1220;color:#e2e8f0;padding:24px">
-<h1>VeriBorder AI</h1><p>Backend is running. API docs: <a style="color:#7dd3fc" href="/docs">/docs</a></p>
+<body style="font-family:system-ui;background:#F8FAFC;color:#0F172A;padding:24px">
+<h1>VeriBorder</h1><p>Backend is running. API docs: <a style="color:#0F172A" href="/docs">/docs</a></p>
 </body></html>"""
 
 
@@ -105,7 +137,7 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
-# Synthetic test documents for the QUICK DEMO PRESETS bar, served at /samples
+# Specimen test documents for the "Load Test Sample" menu, served at /samples
 app.mount("/samples", StaticFiles(directory=SAMPLES_DIR), name="samples")
 
 
@@ -182,7 +214,22 @@ def health() -> Dict[str, Any]:
         "tesseract": tesseract_version,
         "face_cascades_loaded": len(verifier._FACE_CASCADES),
         "eye_cascade_loaded": verifier._EYE_CASCADE is not None,
+        "samples": _samples_state["status"],
     }
+
+
+@app.get("/api/samples")
+def samples() -> Dict[str, Any]:
+    """Test cases for the UI's "Load Test Sample" menu (and whether their files exist yet)."""
+    if _samples_state["status"] != "ready" and _samples_present():
+        _samples_state.update(status="ready", error=None)
+    elif _samples_state["status"] == "unavailable" and time.time() - _samples_state["attempted_at"] > 300:
+        threading.Thread(target=ensure_sample_docs, name="sample-generator", daemon=True).start()
+    ready = _samples_state["status"] == "ready"
+    cases = [dict(c, document_url="/samples/" + c["document"], selfie_url="/samples/" + c["selfie"])
+             for c in SAMPLE_CASES]
+    return {"status": _samples_state["status"], "ready": ready, "error": _samples_state["error"],
+            "cases": cases}
 
 
 @app.post("/api/screen")

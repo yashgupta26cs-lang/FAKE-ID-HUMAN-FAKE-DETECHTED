@@ -1,262 +1,322 @@
-/* =====================================================================
-   VeriBorder AI // Border Screening Terminal - client controller
-   Vanilla JS, no build step. All server data is rendered with textContent
-   (never innerHTML) because OCR output and DB rows are untrusted text.
-   ===================================================================== */
-(function () {
+/* VeriBorder — Identity & Document Verification (front end)
+   Plain JavaScript, no build step. Every value that comes from the server or from
+   an uploaded file name is written with textContent, never as HTML. */
+(() => {
   "use strict";
 
-  // ------------------------------------------------------------------ //
-  // State
-  // ------------------------------------------------------------------ //
-  const state = {
-    docFile: null,          // File | Blob for the document
-    docName: "",
-    docUrl: null,           // object URL for local preview
-    selfieBlob: null,       // File | Blob for the live face
-    selfieName: "",
-    selfieUrl: null,
-    selfieSource: "",       // "WEBCAM" | "UPLOAD" | "SAMPLE"
-    stream: null,           // MediaStream from getUserMedia
-    scanning: false,
-    timerHandle: 0,
-    scanStart: 0,
-    lastResult: null,
-    resetArmed: false,
-    resetTimer: 0,
-  };
+  const MAX_BYTES = 12 * 1024 * 1024;
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   const $ = (id) => document.getElementById(id);
 
-  const ui = {
-    sysStatus: $("sysStatus"), sysStatusText: $("sysStatusText"), clock: $("clock"),
-    cTotal: $("cTotal"), cCleared: $("cCleared"), cFlagged: $("cFlagged"), cRejected: $("cRejected"),
-    btnWatchlist: $("btnWatchlist"),
-    docInput: $("docInput"), docDrop: $("docDrop"), docPreview: $("docPreview"), docDropText: $("docDropText"),
-    docMeta: $("docMeta"), docTag: $("docTag"),
-    camFrame: $("camFrame"), camVideo: $("camVideo"), camCanvas: $("camCanvas"), camIdle: $("camIdle"),
-    selfiePreview: $("selfiePreview"), camTag: $("camTag"), reticleLabel: $("reticleLabel"),
-    btnCamStart: $("btnCamStart"), btnCapture: $("btnCapture"), btnRetake: $("btnRetake"),
-    selfieInput: $("selfieInput"), selfieMeta: $("selfieMeta"),
-    presetStatus: $("presetStatus"),
-    btnExecute: $("btnExecute"), execLabel: $("execLabel"), execTimer: $("execTimer"), execError: $("execError"),
-    verdictBanner: $("verdictBanner"), verdictText: $("verdictText"), trustScore: $("trustScore"),
-    scoreFill: $("scoreFill"), scanId: $("scanId"), procTime: $("procTime"),
-    flagList: $("flagList"), flagCount: $("flagCount"),
-    inspector: $("inspector"), inspOriginal: $("inspOriginal"), inspEla: $("inspEla"),
-    inspOriginalEmpty: $("inspOriginalEmpty"), inspElaEmpty: $("inspElaEmpty"),
-    mrzBadge: $("mrzBadge"), mrzKv: $("mrzKv"), elaBadge: $("elaBadge"), elaKv: $("elaKv"),
-    bioBadge: $("bioBadge"), bioKv: $("bioKv"), dbBadge: $("dbBadge"), dbKv: $("dbKv"),
-    logBody: $("logBody"), logTag: $("logTag"), btnRefreshLogs: $("btnRefreshLogs"), btnResetLogs: $("btnResetLogs"),
-    watchlistModal: $("watchlistModal"), watchlistBody: $("watchlistBody"), watchlistCount: $("watchlistCount"),
-    btnCloseModal: $("btnCloseModal"),
-  };
-
-  // ------------------------------------------------------------------ //
-  // DOM helpers
-  // ------------------------------------------------------------------ //
-  function el(tag, opts, children) {
+  // ------------------------------------------------------------------ DOM helpers
+  function el(tag, props, ...children) {
     const node = document.createElement(tag);
-    if (opts) {
-      if (opts.cls) node.className = opts.cls;
-      if (opts.text !== undefined && opts.text !== null) node.textContent = String(opts.text);
-      if (opts.title) node.title = opts.title;
-      if (opts.colspan) node.colSpan = opts.colspan;
+    if (props) {
+      for (const [key, value] of Object.entries(props)) {
+        if (value === null || value === undefined || value === false) continue;
+        if (key === "class") node.className = value;
+        else if (key === "text") node.textContent = value;
+        else node.setAttribute(key, value === true ? "" : String(value));
+      }
     }
-    if (children) children.forEach((c) => { if (c) node.appendChild(c); });
+    for (const child of children.flat()) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
     return node;
   }
 
-  function clear(node) {
-    while (node.firstChild) node.removeChild(node.firstChild);
+  // Static, trusted SVG markup only.
+  const ICONS = {
+    pass: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3"/></svg>',
+    fail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10" fill="none" stroke="currentColor" stroke-width="3"/><rect x="10.5" y="17" width="3" height="3" fill="currentColor"/></svg>',
+  };
+
+  function icon(kind, cls) {
+    const span = el("span", { class: cls, "aria-hidden": "true" });
+    span.innerHTML = ICONS[kind] || "";
+    return span;
   }
 
-  function show(node) { node.classList.remove("hidden"); }
-  function hide(node) { node.classList.add("hidden"); }
+  function show(node, text) { node.textContent = text; node.hidden = false; }
+  function hide(node) { node.textContent = ""; node.hidden = true; }
 
-  function fmtBytes(n) {
-    if (!n && n !== 0) return "--";
-    if (n < 1024) return n + " B";
-    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
-    return (n / (1024 * 1024)).toFixed(2) + " MB";
+  function fmtDate(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    if (!m) return iso ? String(iso) : "—";
+    return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
   }
 
-  function fmtTime(iso) {
-    if (!iso) return "--";
+  function fmtDateTime(iso) {
     const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    const pad = (x) => String(x).padStart(2, "0");
-    return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+    if (Number.isNaN(d.getTime())) return String(iso || "—");
+    return d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   }
 
-  function val(v, fallback) {
-    return v === null || v === undefined || v === "" ? (fallback === undefined ? "—" : fallback) : v;
+  function titleCase(s) {
+    return String(s || "").toLowerCase().replace(/(^|[\s'-])([a-z])/g, (all, sep, ch) => sep + ch.toUpperCase());
   }
 
-  function verdictCode(verdict) {
-    const v = String(verdict || "").toUpperCase();
-    if (v.startsWith("CLEAR")) return "CLEAR";
-    if (v.startsWith("FLAG")) return "FLAG";
-    if (v.startsWith("REJECT")) return "REJECT";
-    return "";
+  function pct(x) {
+    const n = Number(x);
+    return Number.isFinite(n) ? Math.round(n * 100) : 0;
   }
 
-  function setBadge(node, text, kind) {
-    node.textContent = text;
-    node.className = "badge badge-" + kind;
+  function safeMediaUrl(u) {
+    return typeof u === "string" && /^\/(uploads|samples)\/[A-Za-z0-9._-]+$/.test(u) ? u : null;
   }
 
-  function addKv(dl, key, value, cls) {
-    dl.appendChild(el("dt", { text: key }));
-    dl.appendChild(el("dd", { text: val(value), cls: cls || "" }));
+  function verdictKind(codeOrText) {
+    const v = String(codeOrText || "").toUpperCase();
+    if (v.startsWith("CLEAR")) return "real";
+    if (v.startsWith("REJECT")) return "fake";
+    return "review";
   }
 
-  function emptyKv(dl, msg) {
-    clear(dl);
-    dl.appendChild(el("div", { cls: "kv-empty", text: msg }));
-  }
+  const VERDICTS = {
+    real: { label: "REAL — IDENTITY VERIFIED", short: "REAL", icon: "pass",
+            summary: "The document passed every check and the live face matches its photo." },
+    fake: { label: "FAKE — VERIFICATION FAILED", short: "FAKE", icon: "fail",
+            summary: "This document failed at least one critical check. Do not accept it." },
+    review: { label: "CHECK AGAIN — MANUAL REVIEW REQUIRED", short: "CHECK AGAIN", icon: "warn",
+              summary: "Some checks were not conclusive. A person should review this document before accepting it." },
+  };
 
-  async function apiJson(url, options) {
-    const res = await fetch(url, options || {});
-    let data = null;
-    try { data = await res.json(); } catch (e) { data = null; }
-    if (!res.ok) {
-      const detail = data && (data.detail || data.message);
-      throw new Error((detail ? (typeof detail === "string" ? detail : JSON.stringify(detail)) : "HTTP " + res.status));
-    }
-    return data;
-  }
+  // ------------------------------------------------------------------ elements
+  const workspace = $("workspace");
+  const resultView = $("result");
 
-  // ------------------------------------------------------------------ //
-  // Clock + system status
-  // ------------------------------------------------------------------ //
-  function tickClock() {
-    const d = new Date();
-    const pad = (x) => String(x).padStart(2, "0");
-    ui.clock.textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + " LOCAL";
-  }
+  const docDrop = $("doc-drop");
+  const docInput = $("doc-input");
+  const docPreview = $("doc-preview");
+  const docPreviewImg = $("doc-preview-img");
+  const docName = $("doc-name");
+  const docError = $("doc-error");
 
-  async function checkHealth() {
-    try {
-      const h = await apiJson("/api/health");
-      const ok = h.status === "ok" && h.tesseract && h.face_cascades_loaded > 0;
-      ui.sysStatus.className = "sys-dot " + (ok ? "sys-ok" : "sys-warn");
-      ui.sysStatusText.textContent = ok
-        ? "ONLINE // OCR " + h.tesseract + " // " + h.face_cascades_loaded + " FACE CASCADES"
-        : "DEGRADED // " + (h.tesseract ? "" : "OCR ENGINE MISSING ") + (h.face_cascades_loaded ? "" : "NO FACE CASCADES");
-    } catch (e) {
-      ui.sysStatus.className = "sys-dot sys-down";
-      ui.sysStatusText.textContent = "BACKEND UNREACHABLE";
-    }
-  }
+  const tabs = Array.from(document.querySelectorAll('.segmented [role="tab"]'));
+  const panelWebcam = $("panel-webcam");
+  const panelUpload = $("panel-upload");
+  const video = $("camera-video");
+  const cameraIdle = $("camera-idle");
+  const cameraStartBtn = $("camera-start");
+  const cameraActions = $("camera-actions");
+  const faceDrop = $("face-drop");
+  const faceInput = $("face-input");
+  const facePreview = $("face-preview");
+  const facePreviewImg = $("face-preview-img");
+  const faceName = $("face-name");
+  const faceRemoveBtn = $("face-remove");
+  const faceError = $("face-error");
 
-  // ------------------------------------------------------------------ //
-  // Document acquisition
-  // ------------------------------------------------------------------ //
-  function setDocument(file, name) {
-    if (!file) return;
+  const verifyBtn = $("verify-btn");
+  const verifyHint = $("verify-hint");
+  const verifyError = $("verify-error");
+
+  const sampleSelect = $("sample-select");
+  const sampleStatus = $("sample-status");
+
+  const state = {
+    doc: null, docLabel: "", docUrl: null,
+    face: null, faceLabel: "", faceUrl: null, faceSource: null,
+    mode: "webcam",
+    stream: null,
+    busy: false,
+    samples: [],
+  };
+
+  // ------------------------------------------------------------------ file intake
+  function checkImage(file, errorNode) {
+    hide(errorNode);
+    if (!file) return false;
     if (file.type && !file.type.startsWith("image/")) {
-      showError("DOCUMENT MUST BE AN IMAGE FILE (JPEG / PNG / WEBP / BMP / TIFF).");
-      return;
+      show(errorNode, "Choose an image file (JPG, PNG or WEBP).");
+      return false;
     }
+    if (file.size > MAX_BYTES) {
+      show(errorNode, "This image is larger than 12 MB. Choose a smaller file.");
+      return false;
+    }
+    if (file.size === 0) {
+      show(errorNode, "This file is empty.");
+      return false;
+    }
+    return true;
+  }
+
+  function setDocument(blob, label) {
+    if (!checkImage(blob, docError)) return;
     if (state.docUrl) URL.revokeObjectURL(state.docUrl);
-    state.docFile = file;
-    state.docName = name || file.name || "document.jpg";
-    state.docUrl = URL.createObjectURL(file);
-    ui.docPreview.src = state.docUrl;
-    show(ui.docPreview);
-    hide(ui.docDropText);
-    ui.docDrop.classList.add("has-image");
-    ui.docTag.textContent = "LOADED";
-    ui.docMeta.textContent = state.docName.toUpperCase() + " // " + fmtBytes(file.size) + " // " + (file.type || "image").toUpperCase();
-    ui.docMeta.classList.add("ok");
-    // Inspector shows the local original immediately; ELA appears after a scan
-    ui.inspOriginal.src = state.docUrl;
-    show(ui.inspOriginal);
-    hide(ui.inspOriginalEmpty);
-    hide(ui.inspEla);
-    show(ui.inspElaEmpty);
-    hideError();
-    updateExecuteState();
+    state.doc = blob;
+    state.docLabel = label || blob.name || "document.jpg";
+    state.docUrl = URL.createObjectURL(blob);
+    docPreviewImg.src = state.docUrl;
+    docName.textContent = state.docLabel;
+    docDrop.hidden = true;
+    docPreview.hidden = false;
+    updateVerify();
   }
 
-  ui.docInput.addEventListener("change", (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) setDocument(f, f.name);
-    clearPresetHighlight();
-  });
-
-  ["dragenter", "dragover"].forEach((evt) =>
-    ui.docDrop.addEventListener(evt, (e) => { e.preventDefault(); ui.docDrop.classList.add("dragover"); }));
-  ["dragleave", "drop"].forEach((evt) =>
-    ui.docDrop.addEventListener(evt, (e) => { e.preventDefault(); ui.docDrop.classList.remove("dragover"); }));
-  ui.docDrop.addEventListener("drop", (e) => {
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) { setDocument(f, f.name); clearPresetHighlight(); }
-  });
-
-  // ------------------------------------------------------------------ //
-  // Biometric acquisition: webcam + upload fallback
-  // ------------------------------------------------------------------ //
-  function setSelfie(blob, name, source) {
-    if (!blob) return;
-    if (state.selfieUrl) URL.revokeObjectURL(state.selfieUrl);
-    state.selfieBlob = blob;
-    state.selfieName = name || "live_selfie.jpg";
-    state.selfieSource = source;
-    state.selfieUrl = URL.createObjectURL(blob);
-    ui.selfiePreview.src = state.selfieUrl;
-    show(ui.selfiePreview);
-    hide(ui.camIdle);
-    hide(ui.camVideo);
-    ui.camFrame.classList.add("captured");
-    ui.reticleLabel.textContent = "FACE ACQUIRED // " + source;
-    ui.camTag.textContent = "FACE LOCKED";
-    ui.selfieMeta.textContent = "SOURCE: " + source + " // " + state.selfieName.toUpperCase() + " // " + fmtBytes(blob.size);
-    ui.selfieMeta.classList.add("ok");
-    ui.btnCapture.disabled = true;
-    ui.btnRetake.disabled = false;
-    hideError();
-    updateExecuteState();
+  function clearDocument() {
+    if (state.docUrl) URL.revokeObjectURL(state.docUrl);
+    state.doc = null;
+    state.docLabel = "";
+    state.docUrl = null;
+    docPreviewImg.removeAttribute("src");
+    docName.textContent = "";
+    docPreview.hidden = true;
+    docDrop.hidden = false;
+    hide(docError);
+    updateVerify();
   }
 
-  function clearSelfie() {
-    if (state.selfieUrl) URL.revokeObjectURL(state.selfieUrl);
-    state.selfieBlob = null;
-    state.selfieUrl = null;
-    state.selfieName = "";
-    state.selfieSource = "";
-    ui.selfiePreview.removeAttribute("src");
-    hide(ui.selfiePreview);
-    ui.camFrame.classList.remove("captured");
-    ui.reticleLabel.textContent = "ALIGN FACE IN TARGET";
-    ui.selfieMeta.textContent = "NO FACE ACQUIRED";
-    ui.selfieMeta.classList.remove("ok");
-    updateExecuteState();
+  function setFace(blob, source, label) {
+    if (!checkImage(blob, faceError)) return;
+    if (state.faceUrl) URL.revokeObjectURL(state.faceUrl);
+    state.face = blob;
+    state.faceSource = source;
+    state.faceLabel = label || blob.name || "face.jpg";
+    state.faceUrl = URL.createObjectURL(blob);
+    facePreviewImg.src = state.faceUrl;
+    faceName.textContent = source === "webcam" ? "Captured from webcam" : state.faceLabel;
+    faceRemoveBtn.textContent = source === "webcam" ? "Retake" : "Remove";
+    syncFacePanels();
+    updateVerify();
+  }
+
+  function clearFace() {
+    if (state.faceUrl) URL.revokeObjectURL(state.faceUrl);
+    state.face = null;
+    state.faceSource = null;
+    state.faceLabel = "";
+    state.faceUrl = null;
+    facePreviewImg.removeAttribute("src");
+    faceName.textContent = "";
+    hide(faceError);
+    syncFacePanels();
+    updateVerify();
+  }
+
+  function syncFacePanels() {
+    const hasFace = Boolean(state.face);
+    facePreview.hidden = !hasFace;
+    panelWebcam.hidden = hasFace || state.mode !== "webcam";
+    panelUpload.hidden = hasFace || state.mode !== "upload";
+  }
+
+  function wireDropzone(zone, input, onFile) {
+    zone.addEventListener("click", () => input.click());
+    zone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        input.click();
+      }
+    });
+    input.addEventListener("change", () => {
+      const file = input.files && input.files[0];
+      if (file) onFile(file);
+      input.value = "";
+    });
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      zone.classList.add("is-over");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      zone.classList.remove("is-over");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) onFile(file);
+    });
+  }
+
+  // A file dropped outside a drop zone must not navigate away from the page.
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => e.preventDefault());
+
+  wireDropzone(docDrop, docInput, (f) => setDocument(f, f.name));
+  wireDropzone(faceDrop, faceInput, (f) => setFace(f, "upload", f.name));
+  $("doc-remove").addEventListener("click", () => { clearDocument(); docDrop.focus(); });
+
+  faceRemoveBtn.addEventListener("click", () => {
+    const wasWebcam = state.faceSource === "webcam";
+    clearFace();
+    if (wasWebcam && state.mode === "webcam") startCamera();
+    else if (state.mode === "upload") faceDrop.focus();
+  });
+
+  // ------------------------------------------------------------------ face source toggle
+  function setMode(mode, keepFace) {
+    if (mode !== "webcam" && mode !== "upload") return;
+    const changed = mode !== state.mode;
+    state.mode = mode;
+    for (const t of tabs) {
+      const on = t.dataset.mode === mode;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+    }
+    if (mode !== "webcam") stopCamera();
+    if (changed && !keepFace && state.face) clearFace();
+    syncFacePanels();
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => setMode(tab.dataset.mode, false));
+    tab.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus();
+      setMode(next.dataset.mode, false);
+    });
+  });
+
+  // ------------------------------------------------------------------ webcam
+  function cameraErrorText(err) {
+    const name = err && err.name;
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      return "Camera access was blocked. Allow it in your browser's address bar, or use Upload photo instead.";
+    }
+    if (name === "NotFoundError" || name === "OverconstrainedError") {
+      return "No camera was found on this device. Use Upload photo instead.";
+    }
+    if (name === "NotReadableError") {
+      return "The camera is in use by another app. Close it and try again, or use Upload photo.";
+    }
+    return "The camera could not be started. Use Upload photo instead.";
   }
 
   async function startCamera() {
+    hide(faceError);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showError("WEBCAM API UNAVAILABLE (REQUIRES HTTPS OR LOCALHOST). USE 'UPLOAD SELFIE IMAGE'.");
+      show(faceError, window.isSecureContext
+        ? "This browser cannot use a camera. Use Upload photo instead."
+        : "The camera needs a secure (https) connection. Use Upload photo instead.");
       return;
     }
-    if (state.stream) {
-      showLiveFeed();
-      return;
-    }
-    ui.camTag.textContent = "REQUESTING CAMERA";
+    cameraStartBtn.disabled = true;
+    cameraStartBtn.textContent = "Starting camera…";
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } },
         audio: false,
       });
-      ui.camVideo.srcObject = state.stream;
-      await ui.camVideo.play().catch(() => {});
-      ui.btnCamStart.textContent = "STOP CAMERA";
-      showLiveFeed();
+      if (state.mode !== "webcam" || state.face || !workspace.offsetParent) {
+        stream.getTracks().forEach((t) => t.stop());   // the user moved on meanwhile
+        return;
+      }
+      state.stream = stream;
+      video.srcObject = stream;
+      video.hidden = false;
+      cameraIdle.hidden = true;
+      cameraActions.hidden = false;
+      try { await video.play(); } catch (_) { /* autoplay with muted video normally succeeds */ }
     } catch (err) {
-      ui.camTag.textContent = "CAMERA DENIED";
-      showError("CAMERA ACCESS FAILED: " + (err && err.name ? err.name : err) + ". USE 'UPLOAD SELFIE IMAGE' INSTEAD.");
+      show(faceError, cameraErrorText(err));
+    } finally {
+      cameraStartBtn.disabled = false;
+      cameraStartBtn.textContent = "Start camera";
     }
   }
 
@@ -265,497 +325,577 @@
       state.stream.getTracks().forEach((t) => t.stop());
       state.stream = null;
     }
-    ui.camVideo.srcObject = null;
-    hide(ui.camVideo);
-    ui.btnCamStart.textContent = "START CAMERA";
-    ui.btnCapture.disabled = true;
-    if (!state.selfieBlob) {
-      show(ui.camIdle);
-      ui.camTag.textContent = "CAMERA OFF";
-    }
+    video.srcObject = null;
+    video.hidden = true;
+    cameraIdle.hidden = false;
+    cameraActions.hidden = true;
   }
 
-  function showLiveFeed() {
-    clearSelfie();
-    hide(ui.camIdle);
-    show(ui.camVideo);
-    ui.camTag.textContent = "LIVE FEED";
-    ui.btnCapture.disabled = false;
-    ui.btnRetake.disabled = true;
-  }
-
-  function captureFrame() {
-    const v = ui.camVideo;
-    if (!state.stream || !v.videoWidth) {
-      showError("CAMERA FEED NOT READY.");
+  function capturePhoto() {
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (!w || !h) {
+      show(faceError, "The camera is not ready yet. Wait a second and try again.");
       return;
     }
-    const c = ui.camCanvas;
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    const ctx = c.getContext("2d");
-    // Store the un-mirrored sensor image (the preview is mirrored for the traveller only)
-    ctx.drawImage(v, 0, 0, c.width, c.height);
-    c.toBlob((blob) => {
-      if (!blob) { showError("FRAME CAPTURE FAILED."); return; }
-      setSelfie(blob, "webcam_capture.jpg", "WEBCAM");
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        show(faceError, "The photo could not be captured. Try again or use Upload photo.");
+        return;
+      }
+      stopCamera();
+      setFace(blob, "webcam", "webcam-capture.jpg");
     }, "image/jpeg", 0.92);
   }
 
-  ui.btnCamStart.addEventListener("click", () => {
-    if (state.stream && !ui.camVideo.classList.contains("hidden")) stopCamera();
-    else startCamera();
-  });
-  ui.btnCapture.addEventListener("click", captureFrame);
-  ui.btnRetake.addEventListener("click", () => {
-    clearSelfie();
-    if (state.stream) showLiveFeed();
-    else { show(ui.camIdle); ui.camTag.textContent = "CAMERA OFF"; ui.btnRetake.disabled = true; startCamera(); }
-  });
-  ui.selfieInput.addEventListener("change", (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
-    if (f.type && !f.type.startsWith("image/")) { showError("SELFIE MUST BE AN IMAGE FILE."); return; }
-    if (state.stream) stopCamera();
-    setSelfie(f, f.name, "UPLOAD");
-    ui.selfieInput.value = "";
-    clearPresetHighlight();
-  });
+  cameraStartBtn.addEventListener("click", startCamera);
+  $("camera-capture").addEventListener("click", capturePhoto);
+  $("camera-stop").addEventListener("click", stopCamera);
+  window.addEventListener("pagehide", stopCamera);
 
-  // ------------------------------------------------------------------ //
-  // QUICK DEMO PRESETS (synthetic files served from /samples)
-  // ------------------------------------------------------------------ //
-  const presetButtons = Array.from(document.querySelectorAll(".preset-btn"));
-  const sampleCache = new Map();   // file name -> Blob, so repeat clicks are instant
-
-  async function fetchSample(name) {
-    if (sampleCache.has(name)) return sampleCache.get(name);
-    const res = await fetch("/samples/" + encodeURIComponent(name));
-    if (!res.ok) throw new Error(name + " not found on server (HTTP " + res.status + ")");
-    const blob = await res.blob();
-    sampleCache.set(name, blob);
-    return blob;
+  // ------------------------------------------------------------------ verify button state
+  function updateVerify() {
+    const ready = Boolean(state.doc && state.face);
+    verifyBtn.disabled = !ready || state.busy;
+    if (state.busy) return;
+    if (ready) verifyHint.textContent = "Ready. Verification takes a few seconds.";
+    else if (!state.doc && !state.face) verifyHint.textContent = "Add a document and a face photo to continue.";
+    else if (!state.doc) verifyHint.textContent = "Add the document image to continue.";
+    else verifyHint.textContent = "Add a face photo, from the webcam or a file, to continue.";
   }
 
-  function clearPresetHighlight() {
-    presetButtons.forEach((b) => b.classList.remove("active"));
-    ui.presetStatus.textContent = "1 CLICK = DOCUMENT + FACE LOADED";
-    ui.presetStatus.className = "presets-hint";
+  // ------------------------------------------------------------------ test samples
+  function populateSamples(cases) {
+    state.samples = cases;
+    while (sampleSelect.options.length > 1) sampleSelect.remove(1);
+    for (const c of cases) {
+      const outcome = c.expected === "REAL" ? "Real" : "Fake";
+      sampleSelect.append(el("option", { value: c.id, text: `${c.label} (${outcome})` }));
+    }
   }
 
-  async function loadPreset(btn) {
-    const docName = btn.dataset.doc;
-    const selfieName = btn.dataset.selfie;
-    presetButtons.forEach((b) => b.classList.toggle("active", b === btn));
-    ui.presetStatus.textContent = "LOADING " + btn.textContent + "…";
-    ui.presetStatus.className = "presets-hint";
+  async function loadSampleList(attempt) {
     try {
-      const [docBlob, selfieBlob] = await Promise.all([fetchSample(docName), fetchSample(selfieName)]);
-      if (state.stream) stopCamera();
-      setDocument(new File([docBlob], docName, { type: "image/jpeg" }), docName);
-      setSelfie(new File([selfieBlob], selfieName, { type: "image/jpeg" }), selfieName, "PRESET");
-      ui.presetStatus.textContent = btn.textContent + " LOADED // EXPECT " + btn.dataset.expect;
-      ui.presetStatus.className = "presets-hint ok";
-    } catch (e) {
-      btn.classList.remove("active");
-      ui.presetStatus.textContent = "PRESET FAILED";
-      ui.presetStatus.className = "presets-hint err";
-      showError("COULD NOT LOAD PRESET: " + e.message);
-    }
-  }
-
-  presetButtons.forEach((btn) => btn.addEventListener("click", () => loadPreset(btn)));
-
-  // Warm the cache in the background so the first click is instant too
-  (function prefetchSamples() {
-    const names = new Set();
-    presetButtons.forEach((b) => { names.add(b.dataset.doc); names.add(b.dataset.selfie); });
-    names.forEach((n) => fetchSample(n).catch(() => {}));
-  })();
-
-  // ------------------------------------------------------------------ //
-  // Screening execution
-  // ------------------------------------------------------------------ //
-  function updateExecuteState() {
-    ui.btnExecute.disabled = state.scanning || !state.docFile || !state.selfieBlob;
-  }
-
-  function showError(msg) {
-    ui.execError.textContent = msg;
-    show(ui.execError);
-  }
-
-  function hideError() {
-    ui.execError.textContent = "";
-    hide(ui.execError);
-  }
-
-  function tickTimer() {
-    const ms = Math.round(performance.now() - state.scanStart);
-    ui.execTimer.textContent = ms + " ms";
-    state.timerHandle = requestAnimationFrame(tickTimer);
-  }
-
-  async function executeScreening() {
-    if (state.scanning || !state.docFile || !state.selfieBlob) return;
-    state.scanning = true;
-    updateExecuteState();
-    hideError();
-    ui.btnExecute.classList.add("running");
-    ui.execLabel.textContent = "SCREENING IN PROGRESS…";
-    ui.verdictBanner.dataset.state = "running";
-    ui.verdictText.textContent = "ANALYSING…";
-    state.scanStart = performance.now();
-    tickTimer();
-
-    const fd = new FormData();
-    fd.append("document_image", state.docFile, state.docName || "document.jpg");
-    fd.append("live_selfie", state.selfieBlob, state.selfieName || "live_selfie.jpg");
-
-    try {
-      const data = await apiJson("/api/screen", { method: "POST", body: fd });
-      cancelAnimationFrame(state.timerHandle);
-      ui.execTimer.textContent = Math.round(performance.now() - state.scanStart) + " ms";
-      state.lastResult = data;
-      renderResult(data);
-      await refreshLogs();
-    } catch (e) {
-      cancelAnimationFrame(state.timerHandle);
-      ui.verdictBanner.dataset.state = "idle";
-      ui.verdictText.textContent = "SCAN FAILED";
-      showError("SCREENING ERROR: " + e.message);
-    } finally {
-      state.scanning = false;
-      ui.btnExecute.classList.remove("running");
-      ui.execLabel.textContent = "EXECUTE AI SCREENING";
-      updateExecuteState();
-    }
-  }
-
-  ui.btnExecute.addEventListener("click", executeScreening);
-
-  // ------------------------------------------------------------------ //
-  // Result rendering
-  // ------------------------------------------------------------------ //
-  function renderResult(r) {
-    const code = r.verdict_code || verdictCode(r.verdict);
-    ui.verdictBanner.dataset.state = code || "idle";
-    ui.verdictText.textContent = r.verdict || "UNKNOWN";
-    ui.trustScore.textContent = val(r.trust_score, "--");
-    ui.scoreFill.style.width = Math.max(0, Math.min(100, Number(r.trust_score) || 0)) + "%";
-    ui.scanId.textContent = val(r.scan_id, "--");
-    ui.procTime.textContent = r.processing_time_ms !== undefined ? Math.round(r.processing_time_ms) : "--";
-
-    renderFlags(r.flags || []);
-    renderInspector(r);
-    const layers = r.layers || {};
-    renderMrz(r.document || {}, layers.mrz || {});
-    renderEla(layers.ela || {});
-    renderBio(layers.biometric || {});
-    renderDb(layers.watchlist || {}, layers.multiple_identity || {});
-  }
-
-  function renderFlags(flags) {
-    clear(ui.flagList);
-    ui.flagCount.textContent = flags.length + (flags.length === 1 ? " FLAG" : " FLAGS");
-    if (!flags.length) {
-      ui.flagList.appendChild(el("li", { cls: "flag flag-ok", text: "NO SECURITY FLAGS RAISED — ALL LAYERS NOMINAL" }));
-      return;
-    }
-    flags.forEach((f) => {
-      const li = el("li", { cls: "flag sev-" + (f.severity || "INFO") }, [
-        el("span", { cls: "flag-sev", text: f.severity || "INFO" }),
-        el("div", null, [
-          el("div", { cls: "flag-title", text: (f.title || f.code || "FLAG") + "  [" + (f.layer || "-") + "]" }),
-          el("div", { cls: "flag-detail", text: f.detail || "" }),
-        ]),
-        el("span", { cls: "flag-pen", text: f.penalty ? "-" + f.penalty + " PTS" : "" }),
-      ]);
-      ui.flagList.appendChild(li);
-    });
-  }
-
-  function renderInspector(r) {
-    const media = r.media || {};
-    if (media.document_url) {
-      ui.inspOriginal.src = media.document_url;
-      show(ui.inspOriginal);
-      hide(ui.inspOriginalEmpty);
-    }
-    if (media.ela_heatmap_url) {
-      ui.inspEla.src = media.ela_heatmap_url + "?t=" + Date.now();
-      show(ui.inspEla);
-      hide(ui.inspElaEmpty);
-    } else {
-      hide(ui.inspEla);
-      ui.inspElaEmpty.textContent = "HEATMAP UNAVAILABLE";
-      show(ui.inspElaEmpty);
-    }
-  }
-
-  function renderMrz(doc, mrz) {
-    clear(ui.mrzKv);
-    let kind = "na", label = "N/A";
-    if (mrz.mrz_found) {
-      if (mrz.checksum_valid) { kind = "ok"; label = "VALID"; } else { kind = "bad"; label = "FAILED"; }
-    } else if (doc.doc_number) {
-      kind = "warn"; label = "NO MRZ";
-    } else {
-      kind = "bad"; label = "UNREADABLE";
-    }
-    setBadge(ui.mrzBadge, label, kind);
-
-    addKv(ui.mrzKv, "NAME", doc.full_name);
-    addKv(ui.mrzKv, "DOC #", doc.doc_number);
-    addKv(ui.mrzKv, "NATIONALITY", doc.nationality);
-    addKv(ui.mrzKv, "DOB", doc.dob);
-    addKv(ui.mrzKv, "EXPIRY", doc.expiry_date ? doc.expiry_date + (doc.is_expired ? "  [EXPIRED]" : "  [IN DATE]") : null,
-      doc.is_expired ? "bad" : (doc.expiry_date ? "ok" : ""));
-    addKv(ui.mrzKv, "PARSER", mrz.parser || (mrz.ocr_error ? "OCR ERROR" : null));
-    if (mrz.mrz_found) {
-      addKv(ui.mrzKv, "CHECKSUM", mrz.checksum_valid ? "VALID — ALL ICAO 9303 CHECK DIGITS MATCH" : (mrz.forgery_alert || "FAILED"),
-        mrz.checksum_valid ? "ok" : "bad");
-      const det = mrz.checksum_details || {};
-      const names = { document_number: "  ↳ DOC NO.", date_of_birth: "  ↳ DOB", expiry_date: "  ↳ EXPIRY", composite: "  ↳ COMPOSITE" };
-      Object.keys(names).forEach((k) => {
-        const d = det[k];
-        if (!d) return;
-        addKv(ui.mrzKv, names[k], (d.valid ? "OK" : "MISMATCH") + "  found " + d.found + " / expected " + d.expected,
-          d.valid ? "ok" : "bad");
-      });
-      (mrz.mrz_lines || []).forEach((line, i) => addKv(ui.mrzKv, "MRZ L" + (i + 1), line, "mono-small"));
-    } else {
-      addKv(ui.mrzKv, "CHECKSUM", "NOT AVAILABLE (NO MRZ)", "warn");
-    }
-    if (mrz.ocr_error) addKv(ui.mrzKv, "OCR ERROR", mrz.ocr_error, "bad");
-  }
-
-  function renderEla(ela) {
-    clear(ui.elaKv);
-    if (ela.error) {
-      setBadge(ui.elaBadge, "ERROR", "warn");
-      addKv(ui.elaKv, "ERROR", ela.error, "bad");
-      return;
-    }
-    const tampered = !!ela.tampered;
-    setBadge(ui.elaBadge, tampered ? "SPLICING DETECTED" : "CONSISTENT", tampered ? "bad" : "ok");
-    const integ = Number(ela.integrity_score);
-    addKv(ui.elaKv, "INTEGRITY SCORE", isNaN(integ) ? null : integ.toFixed(1) + " / 100",
-      isNaN(integ) ? "" : (integ >= 75 ? "ok" : integ >= 45 ? "warn" : "bad"));
-    addKv(ui.elaKv, "ANOMALY %", ela.anomaly_percent !== undefined ? Number(ela.anomaly_percent).toFixed(2) + " %" : null,
-      tampered ? "bad" : "ok");
-    addKv(ui.elaKv, "SPLICING", tampered ? "DETECTED" : "NONE DETECTED", tampered ? "bad" : "ok");
-    addKv(ui.elaKv, "SUSPECT REGIONS", (ela.suspicious_regions || []).length);
-    (ela.suspicious_regions || []).slice(0, 3).forEach((reg, i) => {
-      addKv(ui.elaKv, "  ↳ REGION " + (i + 1), reg.w + "×" + reg.h + " px @ (" + reg.x + ", " + reg.y + ")", "bad");
-    });
-    addKv(ui.elaKv, "PROBE", "JPEG Q" + val(ela.jpeg_quality_probe, 90) + " // " + val(ela.chroma_subsampling, "?") +
-      " // " + val(ela.source_format, "?"), "mono-small");
-    if (ela.note) addKv(ui.elaKv, "NOTE", ela.note, "warn");
-  }
-
-  function renderBio(bio) {
-    clear(ui.bioKv);
-    const status = bio.status || "ERROR";
-    const map = { MATCH: ["VERIFIED", "ok"], INCONCLUSIVE: ["INCONCLUSIVE", "warn"], MISMATCH: ["MISMATCH", "bad"], ERROR: ["ERROR", "warn"] };
-    const [label, kind] = map[status] || ["UNKNOWN", "na"];
-    setBadge(ui.bioBadge, label, kind);
-    addKv(ui.bioKv, "MATCH STATUS", label, kind === "ok" ? "ok" : kind === "bad" ? "bad" : "warn");
-    addKv(ui.bioKv, "CONFIDENCE", bio.confidence !== undefined ? Number(bio.confidence).toFixed(1) + " %" : null);
-    addKv(ui.bioKv, "COSINE SIM", bio.similarity !== undefined ? Number(bio.similarity).toFixed(4) + "  (threshold " + val(bio.threshold) + ")" : null);
-    const df = bio.document_face || {}, sf = bio.selfie_face || {};
-    addKv(ui.bioKv, "DOC PORTRAIT", (df.detected ? "DETECTED" : "FALLBACK CROP") + " // " + val(df.method) + (df.eye_aligned ? " // EYE-ALIGNED" : ""),
-      df.detected ? "" : "warn");
-    addKv(ui.bioKv, "LIVE FACE", (sf.detected ? "DETECTED" : "FALLBACK CROP") + " // " + val(sf.method) + (sf.eye_aligned ? " // EYE-ALIGNED" : ""),
-      sf.detected ? "" : "warn");
-    addKv(ui.bioKv, "SIGNATURE", (bio.face_signature || []).length + "-D LBP + STRUCTURAL", "mono-small");
-    if (bio.error) addKv(ui.bioKv, "ERROR", bio.error, "bad");
-  }
-
-  function renderDb(watch, multi) {
-    clear(ui.dbKv);
-    const hit = !!watch.hit;
-    const dup = !!multi.hit;
-    setBadge(ui.dbBadge, hit || dup ? "ALERT" : "CLEAR", hit || dup ? "bad" : "ok");
-    addKv(ui.dbKv, "BLACKLIST DB", hit ? "HIT — DOCUMENT ON WATCHLIST" : "NO MATCH", hit ? "bad" : "ok");
-    if (hit && watch.record) {
-      const rec = watch.record;
-      addKv(ui.dbKv, "  ↳ ALERT LEVEL", rec.alert_level, "bad");
-      addKv(ui.dbKv, "  ↳ REASON", rec.reason, "bad");
-      addKv(ui.dbKv, "  ↳ LISTED HOLDER", rec.holder_name);
-      addKv(ui.dbKv, "  ↳ FLAGGED", rec.flagged_date);
-    }
-    addKv(ui.dbKv, "MULTI-IDENTITY", dup ? "ALERT — FACE SEEN ON OTHER PASSPORT(S)" : "NO CROSS-PASSPORT MATCH", dup ? "bad" : "ok");
-    (multi.matches || []).slice(0, 3).forEach((m) => {
-      addKv(ui.dbKv, "  ↳ " + val(m.doc_number), val(m.holder_name) + " // sim " + val(m.similarity) + " // " + fmtTime(m.timestamp), "bad");
-    });
-    addKv(ui.dbKv, "DUP THRESHOLD", val(multi.threshold, "0.82"), "mono-small");
-  }
-
-  function resetMatrix() {
-    [[ui.mrzBadge, ui.mrzKv], [ui.elaBadge, ui.elaKv], [ui.bioBadge, ui.bioKv], [ui.dbBadge, ui.dbKv]].forEach(([b, kv]) => {
-      setBadge(b, "N/A", "na");
-      emptyKv(kv, "AWAITING SCAN");
-    });
-  }
-
-  // ------------------------------------------------------------------ //
-  // Inspector view toggle (instant)
-  // ------------------------------------------------------------------ //
-  document.querySelectorAll(".seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      ui.inspector.dataset.view = btn.dataset.view;
-    });
-  });
-
-  // ------------------------------------------------------------------ //
-  // Audit log + counters
-  // ------------------------------------------------------------------ //
-  function renderMetrics(m) {
-    if (!m) return;
-    ui.cTotal.textContent = val(m.total_scanned, 0);
-    ui.cCleared.textContent = val(m.cleared, 0);
-    ui.cFlagged.textContent = val(m.flagged, 0);
-    ui.cRejected.textContent = val(m.rejected, 0);
-  }
-
-  function renderLogs(scans) {
-    clear(ui.logBody);
-    ui.logTag.textContent = scans.length + (scans.length === 1 ? " RECORD" : " RECORDS");
-    if (!scans.length) {
-      ui.logBody.appendChild(el("tr", null, [el("td", { colspan: 8, cls: "empty-row", text: "NO SCREENING RECORDS" })]));
-      return;
-    }
-    scans.forEach((s) => {
-      const code = verdictCode(s.verdict);
-      const flagCodes = (s.flags || []).map((f) => f.code).join(", ");
-      ui.logBody.appendChild(el("tr", null, [
-        el("td", { cls: "nowrap", text: fmtTime(s.timestamp) }),
-        el("td", { cls: "nowrap", text: val(s.scan_id) }),
-        el("td", { cls: "nowrap", text: val(s.doc_number) }),
-        el("td", { text: val(s.holder_name) }),
-        el("td", { text: val(s.nationality) }),
-        el("td", { text: val(s.trust_score) }),
-        el("td", null, [el("span", { cls: "v-pill v-" + (code || "NA"), text: code || val(s.verdict) })]),
-        el("td", { cls: "flag-codes", text: flagCodes || "—" }),
-      ]));
-    });
-  }
-
-  async function refreshLogs() {
-    try {
-      const data = await apiJson("/api/logs?limit=15");
-      renderMetrics(data.metrics);
-      renderLogs(data.scans || []);
-    } catch (e) {
-      clear(ui.logBody);
-      ui.logBody.appendChild(el("tr", null, [el("td", { colspan: 8, cls: "empty-row", text: "LOG FETCH FAILED: " + e.message })]));
-    }
-  }
-
-  ui.btnRefreshLogs.addEventListener("click", refreshLogs);
-
-  // Two-step reset (no browser dialogs): first click arms, second click within 4 s executes.
-  ui.btnResetLogs.addEventListener("click", async () => {
-    if (!state.resetArmed) {
-      state.resetArmed = true;
-      ui.btnResetLogs.classList.add("armed");
-      ui.btnResetLogs.textContent = "CONFIRM RESET?";
-      state.resetTimer = setTimeout(disarmReset, 4000);
-      return;
-    }
-    disarmReset();
-    try {
-      const data = await apiJson("/api/logs", { method: "DELETE" });
-      renderMetrics(data.metrics);
-      renderLogs([]);
-      // Uploaded originals / heatmaps were deleted server-side: drop stale result imagery
-      if (state.lastResult) {
-        state.lastResult = null;
-        ui.verdictBanner.dataset.state = "idle";
-        ui.verdictText.textContent = "AWAITING SCAN";
-        ui.trustScore.textContent = "--";
-        ui.scoreFill.style.width = "0%";
-        ui.scanId.textContent = "--";
-        ui.procTime.textContent = "--";
-        clear(ui.flagList);
-        ui.flagList.appendChild(el("li", { cls: "flag flag-none", text: "NO SCAN EXECUTED" }));
-        ui.flagCount.textContent = "0 FLAGS";
-        hide(ui.inspEla);
-        ui.inspElaEmpty.textContent = "RUN A SCAN TO GENERATE HEATMAP";
-        show(ui.inspElaEmpty);
-        if (state.docUrl) ui.inspOriginal.src = state.docUrl;
-        resetMatrix();
-      }
-    } catch (e) {
-      showError("RESET FAILED: " + e.message);
-    }
-  });
-
-  function disarmReset() {
-    clearTimeout(state.resetTimer);
-    state.resetArmed = false;
-    ui.btnResetLogs.classList.remove("armed");
-    ui.btnResetLogs.textContent = "RESET DEMO LOGS";
-  }
-
-  // ------------------------------------------------------------------ //
-  // Watchlist modal
-  // ------------------------------------------------------------------ //
-  async function openWatchlist() {
-    show(ui.watchlistModal);
-    ui.btnCloseModal.focus();
-    clear(ui.watchlistBody);
-    ui.watchlistBody.appendChild(el("tr", null, [el("td", { colspan: 6, cls: "empty-row", text: "LOADING…" })]));
-    try {
-      const data = await apiJson("/api/blacklist");
-      const entries = data.entries || [];
-      ui.watchlistCount.textContent = entries.length + " ENTRIES";
-      clear(ui.watchlistBody);
-      if (!entries.length) {
-        ui.watchlistBody.appendChild(el("tr", null, [el("td", { colspan: 6, cls: "empty-row", text: "WATCHLIST EMPTY" })]));
+      const res = await fetch("/api/samples", { cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      if (data.ready && Array.isArray(data.cases)) {
+        populateSamples(data.cases);
+        sampleSelect.disabled = false;
+        sampleStatus.textContent = "";
         return;
       }
-      entries.forEach((e) => {
-        ui.watchlistBody.appendChild(el("tr", null, [
-          el("td", { cls: "nowrap", text: e.doc_number }),
-          el("td", { text: e.holder_name }),
-          el("td", { text: e.nationality }),
-          el("td", null, [el("span", { cls: "alert-" + e.alert_level, text: e.alert_level })]),
-          el("td", { text: e.reason }),
-          el("td", { cls: "nowrap", text: e.flagged_date }),
-        ]));
-      });
-    } catch (err) {
-      clear(ui.watchlistBody);
-      ui.watchlistBody.appendChild(el("tr", null, [el("td", { colspan: 6, cls: "empty-row", text: "FAILED: " + err.message })]));
+      sampleSelect.disabled = true;
+      if (data.status === "generating" && attempt < 45) {
+        sampleStatus.textContent = "Preparing test samples…";
+        setTimeout(() => loadSampleList(attempt + 1), 4000);
+      } else {
+        sampleStatus.textContent = "Test samples are not available on this server right now.";
+      }
+    } catch (_) {
+      sampleSelect.disabled = true;
+      if (attempt < 6) {
+        sampleStatus.textContent = "Connecting…";
+        setTimeout(() => loadSampleList(attempt + 1), 3000 * (attempt + 1));
+      } else {
+        sampleStatus.textContent = "Test samples could not be loaded.";
+      }
     }
   }
 
-  function closeWatchlist() {
-    hide(ui.watchlistModal);
-    ui.btnWatchlist.focus();
+  async function fetchBlob(url) {
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
   }
 
-  ui.btnWatchlist.addEventListener("click", openWatchlist);
-  ui.btnCloseModal.addEventListener("click", closeWatchlist);
-  ui.watchlistModal.addEventListener("click", (e) => { if (e.target === ui.watchlistModal) closeWatchlist(); });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !ui.watchlistModal.classList.contains("hidden")) closeWatchlist();
+  sampleSelect.addEventListener("change", async () => {
+    const c = state.samples.find((s) => s.id === sampleSelect.value);
+    if (!c) return;
+    const docUrl = safeMediaUrl(c.document_url);
+    const selfieUrl = safeMediaUrl(c.selfie_url);
+    if (!docUrl || !selfieUrl) return;
+    sampleSelect.disabled = true;
+    sampleStatus.textContent = "Loading sample…";
+    hide(verifyError);
+    try {
+      const [docBlob, selfieBlob] = await Promise.all([fetchBlob(docUrl), fetchBlob(selfieUrl)]);
+      setDocument(docBlob, c.document);
+      stopCamera();
+      setMode("upload", true);
+      setFace(selfieBlob, "sample", c.selfie);
+      sampleStatus.textContent = `Loaded “${c.label}”. Press Verify identity.`;
+    } catch (_) {
+      sampleStatus.textContent = "That sample could not be loaded. Try again.";
+    } finally {
+      sampleSelect.value = "";
+      sampleSelect.disabled = false;
+    }
   });
 
-  window.addEventListener("beforeunload", () => {
-    if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+  // ------------------------------------------------------------------ verification
+  async function verify() {
+    if (!state.doc || !state.face || state.busy) return;
+    state.busy = true;
+    hide(verifyError);
+    verifyBtn.disabled = true;
+    verifyBtn.textContent = "Verifying…";
+    verifyHint.textContent = "Checking for edits, reading the security code, comparing faces and screening the watchlist.";
+    const slow = setTimeout(() => {
+      verifyHint.textContent = "Still working. If the server was asleep it can take up to a minute to wake up.";
+    }, 7000);
+
+    const form = new FormData();
+    form.append("document_image", state.doc, state.docLabel || "document.jpg");
+    form.append("live_selfie", state.face, state.faceLabel || "face.jpg");
+
+    try {
+      const res = await fetch("/api/screen", { method: "POST", body: form });
+      let data = null;
+      try { data = await res.json(); } catch (_) { data = null; }
+      if (!res.ok || !data) {
+        const detail = data && typeof data.detail === "string" ? data.detail : null;
+        throw new Error(detail || `Verification failed (error ${res.status}). Try again.`);
+      }
+      stopCamera();
+      renderResult(data);
+    } catch (err) {
+      const msg = err instanceof TypeError
+        ? "Could not reach the server. Check your connection and try again."
+        : (err && err.message) || "Verification failed. Try again.";
+      show(verifyError, msg);
+    } finally {
+      clearTimeout(slow);
+      state.busy = false;
+      verifyBtn.textContent = "Verify identity";
+      updateVerify();
+    }
+  }
+
+  verifyBtn.addEventListener("click", verify);
+
+  // ------------------------------------------------------------------ plain-English reasons
+  const FIELD_NAMES = {
+    document_number: "document number",
+    date_of_birth: "date of birth",
+    expiry_date: "expiry date",
+    optional_data: "personal number",
+  };
+
+  function joinWords(list) {
+    if (list.length <= 1) return list.join("");
+    return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+  }
+
+  function watchlistReason(record) {
+    const raw = String((record && record.reason) || "");
+    const [head, ...rest] = raw.split(" - ");
+    const tail = rest.join(" - ");
+    return tail ? `${titleCase(head)}, ${tail}` : titleCase(head);
+  }
+
+  function reasonForFlag(flag, data) {
+    const layers = data.layers || {};
+    const mrz = layers.mrz || {};
+    const bio = layers.biometric || {};
+    const ela = layers.ela || {};
+    const doc = data.document || {};
+    const need = pct(bio.threshold || 0.86);
+
+    switch (flag.code) {
+      case "MRZ_CHECKSUM_FAILURE": {
+        const details = mrz.checksum_details || {};
+        const bad = Object.keys(FIELD_NAMES).filter((k) => details[k] && details[k].valid === false).map((k) => FIELD_NAMES[k]);
+        if (bad.length) {
+          return `The ${joinWords(bad)} printed on the document ${bad.length > 1 ? "do" : "does"} not match the document's machine-readable security code. This means the ${bad.length > 1 ? "fields were" : "field was"} most likely altered.`;
+        }
+        return "The machine-readable security code fails its check digits, which means the printed details were most likely altered.";
+      }
+      case "ELA_TAMPERING": {
+        const n = (ela.suspicious_regions || []).length || 1;
+        return `Part of the document image was digitally edited: ${n === 1 ? "one area was" : `${n} areas were`} saved differently from the rest of the page (outlined in the forensics heatmap).`;
+      }
+      case "ELA_MINOR_ANOMALY":
+        return "A small part of the image compresses slightly differently from the rest. This is often harmless.";
+      case "OCR_FAILURE":
+        return "The document text could not be read. Use a sharp, well-lit photo of the whole data page.";
+      case "NO_MRZ":
+        return "No machine-readable zone was found, so the printed details could not be cross-checked.";
+      case "NO_DOC_NUMBER":
+        return "No document number could be found on the image.";
+      case "EXPIRED_DOCUMENT":
+        return `The document expired on ${fmtDate(doc.expiry_date)}, so it is no longer valid.`;
+      case "EXPIRING_SOON":
+        return `The document expires soon, on ${fmtDate(doc.expiry_date)}.`;
+      case "DATE_ANOMALY":
+        return "The document contains an impossible date.";
+      case "WATCHLIST_HIT": {
+        const rec = (layers.watchlist && layers.watchlist.record) || {};
+        return `Document number ${rec.doc_number || doc.doc_number || ""} is on the security watchlist: ${watchlistReason(rec)}.`;
+      }
+      case "BIOMETRIC_MISMATCH":
+        return `The live face does not match the photo on the document (${pct(bio.similarity)}% match, ${need}% needed).`;
+      case "BIOMETRIC_INCONCLUSIVE":
+        return `The face match is not strong enough to confirm automatically (${pct(bio.similarity)}% match, ${need}% needed).`;
+      case "DOC_FACE_FALLBACK":
+        return "No face could be detected automatically in the document photo.";
+      case "SELFIE_FACE_FALLBACK":
+        return "No face was clearly detected in the live photo. Face the camera in good light.";
+      case "MULTIPLE_IDENTITIES": {
+        const m = ((layers.multiple_identity && layers.multiple_identity.matches) || [])[0] || {};
+        return `This face was already verified with a different document number${m.doc_number ? ` (${m.doc_number})` : ""}. One person should not hold two identities.`;
+      }
+      case "BIOMETRIC_ERROR":
+        return "The face comparison could not be completed.";
+      default:
+        return flag.title ? `${titleCase(flag.title)}.` : "A check did not pass.";
+    }
+  }
+
+  function buildReasons(data) {
+    const flags = Array.isArray(data.flags) ? data.flags : [];
+    const layers = data.layers || {};
+    const mrz = layers.mrz || {};
+    const bio = layers.biometric || {};
+    const ela = layers.ela || {};
+    const watch = layers.watchlist || {};
+    const doc = data.document || {};
+
+    const items = [];
+    for (const f of flags) {
+      if (f.severity === "INFO") continue;
+      const kind = f.severity === "CRITICAL" || f.severity === "HIGH" ? "fail" : "warn";
+      items.push({ kind, text: reasonForFlag(f, data) });
+    }
+
+    const passes = [];
+    if (bio.status === "MATCH") {
+      passes.push(`The live face matches the photo on the document (${pct(bio.similarity)}% match).`);
+    }
+    if (mrz.mrz_found && mrz.checksum_valid && !doc.is_expired) {
+      passes.push(doc.expiry_date
+        ? `Every check digit in the machine-readable zone is valid, and the document is in date until ${fmtDate(doc.expiry_date)}.`
+        : "Every check digit in the machine-readable zone is valid.");
+    }
+    const clean = !ela.tampered && !ela.error;
+    const unlisted = !watch.hit && Boolean(doc.doc_number);
+    if (clean && unlisted) passes.push("No signs of digital editing were found, and the document number is not on the watchlist.");
+    else if (clean) passes.push("No signs of digital editing were found in the document image.");
+    else if (unlisted) passes.push("The document number is not on the watchlist.");
+
+    const out = items.slice(0, 3);
+    for (const p of passes) {
+      if (out.length >= 3) break;
+      out.push({ kind: "pass", text: p });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ result rendering
+  function renderResult(data) {
+    const kind = verdictKind(data.verdict_code || data.verdict);
+    const v = VERDICTS[kind];
+
+    const verdictBox = $("verdict");
+    verdictBox.className = `verdict is-${kind}`;
+    const iconBox = $("verdict-icon");
+    iconBox.innerHTML = ICONS[v.icon];
+    $("verdict-label").textContent = v.label;
+    $("verdict-summary").textContent = v.summary;
+
+    const secs = Number(data.processing_time_ms) / 1000;
+    $("verdict-meta").textContent =
+      `Trust score ${Number(data.trust_score) || 0}/100 · Checked in ${Number.isFinite(secs) ? secs.toFixed(1) : "—"} s · Reference ${data.scan_id || "—"}`;
+
+    const list = $("reasons");
+    list.replaceChildren(...buildReasons(data).map((r) =>
+      el("li", null, icon(r.kind, `reason-icon is-${r.kind}`), el("span", { text: r.text }))));
+
+    const tech = $("tech");
+    tech.open = false;
+    $("tech-body").replaceChildren(...buildTechnical(data));
+
+    workspace.hidden = true;
+    resultView.hidden = false;
+    window.scrollTo(0, 0);
+    $("verdict-label").focus({ preventScroll: true });
+  }
+
+  function kvList(rows) {
+    const dl = el("dl", { class: "kv" });
+    for (const [k, v] of rows) {
+      dl.append(el("dt", { text: k }), v instanceof Node ? el("dd", null, v) : el("dd", { text: v }));
+    }
+    return dl;
+  }
+
+  function statusText(text, kind) {
+    return el("span", { class: `status-text is-${kind}`, text });
+  }
+
+  function techSection(title, ...children) {
+    return el("section", { class: "tech-section" }, el("h3", { text: title }), ...children);
+  }
+
+  function figure(url, caption, alt) {
+    const safe = safeMediaUrl(url);
+    const frame = el("div", { class: "frame" },
+      safe ? el("img", { src: safe, alt, loading: "lazy" }) : el("span", { class: "frame-empty", text: "Not available" }));
+    return el("figure", null, frame, el("figcaption", { text: caption }));
+  }
+
+  function buildTechnical(data) {
+    const layers = data.layers || {};
+    const mrz = layers.mrz || {};
+    const ela = layers.ela || {};
+    const bio = layers.biometric || {};
+    const watch = layers.watchlist || {};
+    const multi = layers.multiple_identity || {};
+    const doc = data.document || {};
+    const media = data.media || {};
+    const sections = [];
+
+    // 1. Extracted data
+    let checkDigits;
+    if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found", "review");
+    else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
+    else checkDigits = statusText("Mismatch", "fake");
+
+    const extracted = [
+      kvList([
+        ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
+        ["Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
+        ["Nationality", doc.nationality || "—"],
+        ["Date of birth", fmtDate(doc.dob)],
+        ["Expiry date", doc.is_expired
+          ? el("span", null, `${fmtDate(doc.expiry_date)} `, statusText("(expired)", "fake"))
+          : fmtDate(doc.expiry_date)],
+        ["MRZ check digits", checkDigits],
+        ["Reader", mrz.parser || "—"],
+      ]),
+    ];
+    const details = mrz.checksum_details || {};
+    const checkNames = { ...FIELD_NAMES, composite: "overall" };
+    const checks = Object.keys(checkNames).filter((k) => details[k]);
+    if (checks.length) {
+      extracted.push(el("ul", { class: "check-list", style: "margin-top:12px" },
+        checks.map((k) => el("li", { class: details[k].valid ? "is-pass" : "is-fail",
+          text: `${checkNames[k][0].toUpperCase()}${checkNames[k].slice(1)}: ${details[k].valid ? "valid" : `expected ${details[k].expected}, found ${details[k].found}`}` }))));
+    }
+    if (Array.isArray(mrz.mrz_lines) && mrz.mrz_lines.length) {
+      extracted.push(el("pre", { class: "mrz-block", text: mrz.mrz_lines.join("\n") }));
+    }
+    sections.push(techSection("Extracted data", ...extracted));
+
+    // 2. Image forensics
+    const regions = (ela.suspicious_regions || []).length;
+    const elaStatus = ela.error
+      ? statusText("Not available", "review")
+      : ela.tampered
+        ? statusText(`Edited ${regions === 1 ? "region" : "regions"} detected (${regions})`, "fake")
+        : statusText("No edited regions detected", "real");
+    sections.push(techSection("Image forensics (error level analysis)",
+      el("div", { class: "figures" },
+        figure(media.document_url, "Original document", "Uploaded document"),
+        figure(ela.heatmap_url || media.ela_heatmap_url, "Error level heatmap", "Error level analysis heatmap")),
+      kvList([
+        ["Result", elaStatus],
+        ["Anomalous area", `${Number(ela.anomaly_percent || 0).toFixed(2)}% of textured blocks`],
+        ["Image integrity", `${Math.round(Number(ela.integrity_score || 0))}/100`],
+      ]),
+      el("p", { class: "tech-note", text: "The page is re-saved as a JPEG and compared with the upload. Areas pasted in from another image re-compress differently and light up as boxed hot spots." }),
+    ));
+
+    // 3. Face match
+    const sim = pct(bio.similarity);
+    const need = pct(bio.threshold || 0.86);
+    const faceKind = bio.status === "MATCH" ? "real" : bio.status === "INCONCLUSIVE" ? "review" : "fake";
+    const faceLabel = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
+    const selfie = safeMediaUrl(media.selfie_url);
+    const meter = el("div", { class: "meter", role: "img", "aria-label": `${sim}% match, ${need}% needed` },
+      el("div", { class: `meter-fill is-${faceKind}`, style: `width:${Math.max(0, Math.min(100, sim))}%` }),
+      el("div", { class: "meter-mark", style: `left:calc(${need}% - 1px)` }));
+    const df = bio.document_face || {};
+    const sf = bio.selfie_face || {};
+    sections.push(techSection("Face match",
+      el("div", { class: "match" },
+        selfie ? el("img", { class: "match-photo", src: selfie, alt: "Live photo used for the match", loading: "lazy" })
+               : el("div", { class: "match-photo" }),
+        el("div", null,
+          el("div", { class: "match-figure" }, `${sim}% `, statusText(faceLabel, faceKind)),
+          meter,
+          el("p", { class: "hint", text: `${need}% or more is needed to pass automatically. The black mark shows the threshold.` }))),
+      el("div", { style: "margin-top:14px" }, kvList([
+        ["Document portrait", df.detected ? `Face detected${df.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
+        ["Live photo", sf.detected ? `Face detected${sf.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
+        ["Method", "Haar cascade face detection + LBP texture and structure descriptor, cosine similarity"],
+      ])),
+    ));
+
+    // 4. Database checks
+    const rec = watch.record || {};
+    const watchValue = watch.hit
+      ? el("span", null, statusText("Listed", "fake"), ` · ${watchlistReason(rec)}${rec.alert_level ? ` · ${rec.alert_level} alert` : ""}${rec.flagged_date ? ` · since ${fmtDate(rec.flagged_date)}` : ""}`)
+      : doc.doc_number ? statusText("Not listed", "real") : statusText("Not checked (no document number)", "review");
+    const matches = multi.matches || [];
+    const multiValue = multi.hit
+      ? el("span", null, statusText("Same face seen with another document", "fake"),
+          ` · ${matches.map((m) => `${m.doc_number} (${pct(m.similarity)}%)`).join(", ")}`)
+      : statusText("No other document numbers for this face", "real");
+    sections.push(techSection("Database checks", kvList([
+      ["Watchlist", watchValue],
+      ["Duplicate identity", multiValue],
+    ])));
+
+    // 5. All findings
+    const flags = Array.isArray(data.flags) ? data.flags : [];
+    const findings = flags.length
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
+          el("thead", null, el("tr", null, el("th", { text: "Check" }), el("th", { text: "Severity" }), el("th", { text: "Detail" }))),
+          el("tbody", null, flags.map((f) => el("tr", null,
+            el("td", { class: "nowrap mono", text: f.code || "" }),
+            el("td", { class: `nowrap sev-${String(f.severity || "").toLowerCase()}`, text: f.severity || "" }),
+            el("td", { text: f.detail || f.title || "" }))))))
+      : el("p", { class: "hint", text: "No findings. Every check passed." });
+    const t = data.timings || {};
+    const timing = [["Forensics", t.ela_ms], ["MRZ", t.mrz_ms], ["Face", t.biometric_ms], ["Database", t.database_ms]]
+      .filter(([, ms]) => ms !== undefined).map(([k, ms]) => `${k} ${Math.round(ms)} ms`).join(" · ");
+    sections.push(techSection("All findings", findings,
+      el("p", { class: "tech-note", text: timing ? `Timing: ${timing}.` : "" }),
+      el("p", { class: "tech-note", text: data.disclaimer || "" })));
+
+    return sections;
+  }
+
+  // ------------------------------------------------------------------ reset
+  $("reset-btn").addEventListener("click", () => {
+    resultView.hidden = true;
+    workspace.hidden = false;
+    clearDocument();
+    clearFace();
+    hide(verifyError);
+    sampleStatus.textContent = "";
+    $("tech-body").replaceChildren();
+    window.scrollTo(0, 0);
+    docDrop.focus({ preventScroll: true });
   });
 
-  // ------------------------------------------------------------------ //
-  // Boot
-  // ------------------------------------------------------------------ //
-  resetMatrix();
-  tickClock();
-  setInterval(tickClock, 1000);
-  checkHealth();
-  refreshLogs();
-  setInterval(checkHealth, 60000);
+  // ------------------------------------------------------------------ modals
+  function openDialog(dialog) {
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    if (dialog.id === "watchlist-dialog") loadWatchlist();
+    if (dialog.id === "history-dialog") loadHistory();
+  }
+
+  function closeDialog(dialog) {
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  }
+
+  document.querySelectorAll("[data-open]").forEach((btn) => {
+    btn.addEventListener("click", () => openDialog($(btn.dataset.open)));
+  });
+  document.querySelectorAll("dialog.modal").forEach((dialog) => {
+    dialog.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => closeDialog(dialog)));
+    dialog.addEventListener("click", (e) => { if (e.target === dialog) closeDialog(dialog); });  // backdrop
+  });
+
+  function loadingNote(text) { return el("p", { class: "empty", text }); }
+
+  function table(headers, rows) {
+    return el("div", { class: "table-wrap" }, el("table", { class: "table" },
+      el("thead", null, el("tr", null, headers.map((h) => el("th", { text: h })))),
+      el("tbody", null, rows)));
+  }
+
+  async function loadWatchlist() {
+    const body = $("watchlist-body");
+    body.replaceChildren(loadingNote("Loading…"));
+    try {
+      const res = await fetch("/api/blacklist", { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      const entries = data.entries || [];
+      if (!entries.length) { body.replaceChildren(loadingNote("The watchlist is empty.")); return; }
+      body.replaceChildren(table(["Document", "Name", "Nationality", "Reason", "Level", "Since"],
+        entries.map((e) => {
+          const level = String(e.alert_level || "").toUpperCase();
+          const levelKind = level === "RED" ? "fake" : level === "ORANGE" || level === "AMBER" || level === "YELLOW" ? "review" : "muted";
+          return el("tr", null,
+            el("td", { class: "nowrap mono", text: e.doc_number || "" }),
+            el("td", { text: titleCase(e.holder_name) }),
+            el("td", { class: "nowrap", text: e.nationality || "" }),
+            el("td", { text: watchlistReason(e) }),
+            el("td", null, el("span", { class: `tag is-${levelKind}`, text: level || "—" })),
+            el("td", { class: "nowrap", text: fmtDate(e.flagged_date) }));
+        })));
+    } catch (_) {
+      body.replaceChildren(loadingNote("The watchlist could not be loaded. Try again."));
+    }
+  }
+
+  async function loadHistory() {
+    const body = $("history-body");
+    const summary = $("history-summary");
+    body.replaceChildren(loadingNote("Loading…"));
+    try {
+      const res = await fetch("/api/logs?limit=50", { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      const m = data.metrics || {};
+      const total = Number(m.total_scanned) || 0;
+      summary.textContent = total
+        ? `${total} verification${total === 1 ? "" : "s"} on this server: ${m.cleared || 0} real, ${m.rejected || 0} fake, ${m.flagged || 0} check again.`
+        : "Recent verifications on this server.";
+      const scans = data.scans || [];
+      if (!scans.length) { body.replaceChildren(loadingNote("No verifications yet.")); return; }
+      body.replaceChildren(table(["Time", "Name", "Document", "Result", "Score"],
+        scans.map((s) => {
+          const kind = verdictKind(s.verdict);
+          return el("tr", null,
+            el("td", { class: "nowrap", text: fmtDateTime(s.timestamp) }),
+            el("td", { text: s.holder_name ? titleCase(s.holder_name) : "Not read" }),
+            el("td", { class: "nowrap mono", text: s.doc_number || "—" }),
+            el("td", null, el("span", { class: `tag is-${kind}`, text: VERDICTS[kind].short })),
+            el("td", { class: "nowrap", text: `${Number(s.trust_score) || 0}/100` }));
+        })));
+    } catch (_) {
+      body.replaceChildren(loadingNote("History could not be loaded. Try again."));
+    }
+  }
+
+  // Two-step confirm instead of a browser dialog
+  const clearBtn = $("history-clear");
+  let clearArmed = null;
+  clearBtn.addEventListener("click", async () => {
+    if (!clearArmed) {
+      clearBtn.textContent = "Click again to clear";
+      clearBtn.classList.add("is-danger");
+      clearArmed = setTimeout(() => {
+        clearArmed = null;
+        clearBtn.textContent = "Clear history";
+        clearBtn.classList.remove("is-danger");
+      }, 4000);
+      return;
+    }
+    clearTimeout(clearArmed);
+    clearArmed = null;
+    clearBtn.textContent = "Clear history";
+    clearBtn.classList.remove("is-danger");
+    try {
+      await fetch("/api/logs", { method: "DELETE" });
+    } finally {
+      loadHistory();
+    }
+  });
+
+  // ------------------------------------------------------------------ start
+  setMode("webcam", false);
+  updateVerify();
+  loadSampleList(0);
 })();

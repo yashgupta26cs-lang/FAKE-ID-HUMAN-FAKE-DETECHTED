@@ -44,11 +44,11 @@ cv2.setNumThreads(2)
 ELA_QUALITY = 90
 ELA_BLOCK = 16
 ELA_MAX_PIXELS = 6_000_000           # larger uploads are downscaled for ELA (memory cap)
-ELA_MIN_CLUSTER_BLOCKS = 6           # connected anomalous blocks needed to call tampering
+ELA_MIN_CLUSTER_BLOCKS = 12          # connected anomalous blocks needed to call tampering
 ELA_TAMPER_PERCENT = 0.5             # % of textured blocks that must be anomalous
 ELA_ABS_FLOOR = 0.30                 # minimum mean block error (0-255 scale) to be an outlier
-ELA_REL_FACTOR = 2.5                 # outlier = this many times the 95th-percentile baseline
-ELA_BASELINE_PCT = 80                # percentile of textured-block error used as the global baseline
+ELA_GRADIENT_BINS = 8                # edge-density bins used for the per-bin robust baseline
+ELA_Z_THRESHOLD = 6.0                # robust z-score (median/MAD) needed to mark a block anomalous
 
 FACE_MATCH_THRESHOLD = 0.86          # cosine similarity required for ID <-> selfie match
 FACE_REVIEW_THRESHOLD = 0.78         # between review and match -> manual review
@@ -183,23 +183,29 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
         e_blocks = cv2.resize(diff[:hc, :wc].astype(np.float32), (bw, bh), interpolation=cv2.INTER_AREA)
         g_blocks = cv2.resize(grad[:hc, :wc].astype(np.float32), (bw, bh), interpolation=cv2.INTER_AREA) * 2.0
 
-        # Global baseline of compression energy over textured (non-flat) blocks.
-        # Genuine regions that share the document's compression history sit at or
-        # below this baseline; spliced patches carry several times more energy.
+        # Compression energy is compared only against blocks of similar edge
+        # density: textured blocks are split into gradient-quantile bins, and each
+        # block gets a robust z-score (median / MAD) inside its own bin. Dense
+        # genuine text and printed MRZ glyphs stay inside their bin's spread; a
+        # spliced patch saved at a different JPEG quality sits far outside it.
         textured = g_blocks > 4.0
         if textured.sum() < 16:
             textured = np.ones_like(textured, dtype=bool)
         e_vals = e_blocks[textured]
-        e_med = float(np.median(e_vals))
-        e_hi = float(np.percentile(e_vals, ELA_BASELINE_PCT))
-        baseline = e_hi
-        threshold = max(ELA_ABS_FLOOR, ELA_REL_FACTOR * e_hi, e_med + 0.25)
-
-        # Edge-aware term: a splice keeps high error even after normalising by its
-        # own edge energy, whereas ordinary dense text does not.
-        ratio = e_blocks / (np.sqrt(g_blocks) + 1.0)
-        r_hi = float(np.percentile(ratio[textured], ELA_BASELINE_PCT))
-        outlier = (e_blocks > threshold) & (ratio > max(ELA_REL_FACTOR * r_hi, 0.02)) & textured
+        baseline = float(np.median(e_vals))
+        g_tex = g_blocks[textured]
+        edges = np.quantile(g_tex, np.linspace(0.0, 1.0, ELA_GRADIENT_BINS + 1))
+        bin_idx = np.clip(np.searchsorted(edges, g_blocks, side="right") - 1, 0, ELA_GRADIENT_BINS - 1)
+        zscore = np.zeros_like(e_blocks, dtype=np.float32)
+        for k in range(ELA_GRADIENT_BINS):
+            sel = textured & (bin_idx == k)
+            if int(sel.sum()) < 8:
+                continue
+            vals = e_blocks[sel]
+            med = float(np.median(vals))
+            mad = float(np.median(np.abs(vals - med))) * 1.4826
+            zscore[sel] = (vals - med) / (mad + 0.05)
+        outlier = (zscore > ELA_Z_THRESHOLD) & (e_blocks > ELA_ABS_FLOOR) & textured
         anomaly_mask = outlier.astype(np.uint8)
 
         # Keep only connected clusters (isolated blocks are compression noise)
@@ -212,7 +218,7 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
             count = int(members.sum())
             largest_cluster = max(largest_cluster, count)
             cluster_energy = float(e_blocks[members].mean()) if count else 0.0
-            if count >= ELA_MIN_CLUSTER_BLOCKS and cluster_energy >= max(ELA_ABS_FLOOR + 0.05, 3.5 * baseline):
+            if count >= ELA_MIN_CLUSTER_BLOCKS:
                 kept[members] = 1
                 x, y, bwid, bhei = stats[lab, :4]
                 regions.append({
@@ -711,13 +717,22 @@ def _align_face(gray: np.ndarray, box: Tuple[int, int, int, int]) -> Tuple[np.nd
                                          borderMode=cv2.BORDER_REPLICATE)
                 return face_al, True
 
-    # No eye pair: tighten the Haar box to the inner face (drop hair/background margins)
+    # No eye pair: fall back to the inner-face crop of the Haar box
+    return _box_face(gray, box), aligned
+
+
+def _box_face(gray: np.ndarray, box: Tuple[int, int, int, int]) -> np.ndarray:
+    """Inner-face crop of the Haar box (drops hair/background margins), resized to the descriptor size."""
+    x, y, w, h = box
+    H, W = gray.shape[:2]
+    face = gray[max(0, y):min(H, y + h), max(0, x):min(W, x + w)]
+    if face.size == 0:
+        face = gray
     fh, fw = face.shape[:2]
     inner = face[int(fh * 0.12): int(fh * 0.95), int(fw * 0.12): int(fw * 0.88)]
     if inner.size == 0:
         inner = face
-    face_al = cv2.resize(inner, (FACE_DESCRIPTOR_SIZE, FACE_DESCRIPTOR_SIZE), interpolation=cv2.INTER_AREA)
-    return face_al, aligned
+    return cv2.resize(inner, (FACE_DESCRIPTOR_SIZE, FACE_DESCRIPTOR_SIZE), interpolation=cv2.INTER_AREA)
 
 
 def _lbp_riu2(img: np.ndarray, radius: int) -> np.ndarray:
@@ -797,9 +812,12 @@ def extract_face_signature(image_path: str, is_document: bool) -> Dict[str, Any]
     box, method = _detect_face_box(bgr, is_document)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     face, aligned = _align_face(gray, box)
-    sig = _face_signature(face)
+    # "signature" always uses the same geometry (inner Haar box) so any two images are
+    # comparable; the eye-aligned signature is only compared when BOTH images have one.
+    sig = _face_signature(_box_face(gray, box))
     return {
         "signature": sig,
+        "signature_aligned": _face_signature(face) if aligned else None,
         "box": [int(v) for v in box],
         "method": method,
         "eye_aligned": aligned,
@@ -811,7 +829,13 @@ def verify_biometric_face(doc_image_path: str, selfie_image_path: str) -> Dict[s
     """Compare the document portrait against the live selfie."""
     doc = extract_face_signature(doc_image_path, is_document=True)
     live = extract_face_signature(selfie_image_path, is_document=False)
+    # Compare like with like: box-vs-box always, eye-aligned-vs-eye-aligned when both exist.
     sim = cosine_similarity(doc["signature"], live["signature"])
+    mode = "face-box"
+    if doc["signature_aligned"] is not None and live["signature_aligned"] is not None:
+        sim_aligned = cosine_similarity(doc["signature_aligned"], live["signature_aligned"])
+        if sim_aligned > sim:
+            sim, mode = sim_aligned, "eye-aligned"
     confidence = float(np.clip((sim - 0.50) / (1.0 - 0.50), 0.0, 1.0) * 100.0)
     matched = sim >= FACE_MATCH_THRESHOLD
     if matched:
@@ -826,6 +850,7 @@ def verify_biometric_face(doc_image_path: str, selfie_image_path: str) -> Dict[s
         "similarity": round(sim, 4),
         "confidence": round(confidence, 2),
         "threshold": FACE_MATCH_THRESHOLD,
+        "comparison_mode": mode,
         "face_signature": [round(float(v), 6) for v in live["signature"]],
         "document_face_signature": [round(float(v), 6) for v in doc["signature"]],
         "document_face": {"box": doc["box"], "method": doc["method"], "eye_aligned": doc["eye_aligned"],

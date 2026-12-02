@@ -6,3 +6,4 @@ venv/
 border_security.db*
 uploads/
 sample_docs/
+.portrait_cache/

@@ -3,255 +3,193 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VeriBorder AI // Border Screening Terminal</title>
-  <meta name="description" content="VeriBorder AI - P29 AI-Based Fake Identity and Document Screening System (synthetic demo).">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <title>VeriBorder — Identity &amp; Document Verification</title>
+  <meta name="description" content="Verify a passport or ID: image forensics, MRZ check digits, face match and watchlist screening.">
+  <meta name="theme-color" content="#FFFFFF">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230F172A'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-
-  <!-- ============================ TOP COMMAND BAR ============================ -->
-  <header class="command-bar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <div>
-        <div class="brand-title">VERIBORDER AI // TEAM D — [P29] BORDER SCREENING TERMINAL</div>
-        <div class="brand-sub">
-          <span id="sysStatus" class="sys-dot sys-unknown" aria-hidden="true"></span>
-          <span id="sysStatusText">SYSTEM CHECK…</span>
-          <span class="sep">|</span>
-          <span id="clock">--:--:--</span>
-        </div>
-      </div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="VeriBorder home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0F172A"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="#fff" stroke-width="3"/></svg>
+        <span class="brand-name">VeriBorder</span>
+        <span class="brand-tag"><span class="brand-sep" aria-hidden="true">—</span> Identity &amp; Document Verification</span>
+      </a>
+      <nav class="topnav" aria-label="Records">
+        <button type="button" class="navlink" data-open="watchlist-dialog">Watchlist</button>
+        <button type="button" class="navlink" data-open="history-dialog">History</button>
+      </nav>
     </div>
-    <div class="counters" role="group" aria-label="Live terminal metrics">
-      <div class="counter"><span class="counter-label">TOTAL SCANNED</span><span class="counter-value" id="cTotal">0</span></div>
-      <div class="counter counter-clear"><span class="counter-label">CLEARED</span><span class="counter-value" id="cCleared">0</span></div>
-      <div class="counter counter-flag"><span class="counter-label">FLAGGED</span><span class="counter-value" id="cFlagged">0</span></div>
-      <div class="counter counter-reject"><span class="counter-label">REJECTED</span><span class="counter-value" id="cRejected">0</span></div>
-    </div>
-    <button type="button" class="btn btn-outline" id="btnWatchlist">VIEW WATCHLIST DB</button>
   </header>
 
-  <main class="layout">
+  <main class="page">
+    <!-- ============================ WORKSPACE ============================ -->
+    <section id="workspace" aria-labelledby="workspace-title">
+      <div class="intro">
+        <h1 id="workspace-title">Verify an identity document</h1>
+        <p>Upload the photo page of a passport or ID card and add a live photo of the holder. VeriBorder checks the image for edits, validates the machine-readable zone, compares both faces and screens the document against a watchlist.</p>
+      </div>
 
-    <!-- ===================== LEFT: DOCUMENT & BIOMETRIC ACQUISITION ===================== -->
-    <section class="col col-left" aria-label="Document and biometric acquisition">
+      <div class="card">
+        <div class="steps">
+          <!-- Step 1: document -->
+          <div class="step" id="step-document">
+            <div class="step-head">
+              <span class="step-num" aria-hidden="true">1</span>
+              <div>
+                <h2>Upload document</h2>
+                <p>Passport or ID data page</p>
+              </div>
+            </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <span class="panel-idx">01</span>
-          <h2>DOCUMENT ACQUISITION</h2>
-          <span class="panel-tag" id="docTag">NO DOCUMENT</span>
+            <div class="dropzone dropzone-doc" id="doc-drop" role="button" tabindex="0"
+                 aria-describedby="doc-drop-hint" aria-label="Upload document image">
+              <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 15v5h16v-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+              <p class="dz-title">Drag &amp; drop the document here</p>
+              <p class="dz-sub">or <span class="dz-link">browse files</span></p>
+              <p class="dz-hint" id="doc-drop-hint">JPG, PNG or WEBP · up to 12 MB</p>
+            </div>
+            <input type="file" id="doc-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
+
+            <figure class="preview preview-doc" id="doc-preview" hidden>
+              <div class="preview-frame"><img id="doc-preview-img" alt="Document preview"></div>
+              <figcaption>
+                <span class="file-name" id="doc-name"></span>
+                <button type="button" class="textbtn" id="doc-remove">Remove</button>
+              </figcaption>
+            </figure>
+            <p class="field-error" id="doc-error" role="alert" hidden></p>
+          </div>
+
+          <!-- Step 2: face -->
+          <div class="step" id="step-face">
+            <div class="step-head">
+              <span class="step-num" aria-hidden="true">2</span>
+              <div>
+                <h2>Face verification</h2>
+                <p>Live photo of the person presenting it</p>
+              </div>
+            </div>
+
+            <div class="segmented" role="tablist" aria-label="Face photo source">
+              <button type="button" role="tab" id="tab-webcam" data-mode="webcam" aria-selected="true" aria-controls="panel-webcam">Use webcam</button>
+              <button type="button" role="tab" id="tab-upload" data-mode="upload" aria-selected="false" aria-controls="panel-upload" tabindex="-1">Upload photo</button>
+            </div>
+
+            <div class="face-panel" id="panel-webcam" role="tabpanel" aria-labelledby="tab-webcam">
+              <div class="camera" id="camera">
+                <video id="camera-video" playsinline muted hidden></video>
+                <div class="camera-idle" id="camera-idle">
+                  <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                  <p class="dz-title">Camera is off</p>
+                  <button type="button" class="btn btn-secondary btn-sm" id="camera-start">Start camera</button>
+                </div>
+              </div>
+              <div class="camera-actions" id="camera-actions" hidden>
+                <button type="button" class="btn btn-primary btn-sm" id="camera-capture">Capture photo</button>
+                <button type="button" class="textbtn" id="camera-stop">Turn off camera</button>
+              </div>
+            </div>
+
+            <div class="face-panel" id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+              <div class="dropzone dropzone-face" id="face-drop" role="button" tabindex="0"
+                   aria-describedby="face-drop-hint" aria-label="Upload face photo">
+                <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                <p class="dz-title">Drag &amp; drop a face photo</p>
+                <p class="dz-sub">or <span class="dz-link">browse files</span></p>
+                <p class="dz-hint" id="face-drop-hint">Face the camera, good light, no sunglasses</p>
+              </div>
+              <input type="file" id="face-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
+            </div>
+
+            <figure class="preview preview-face" id="face-preview" hidden>
+              <div class="preview-frame"><img id="face-preview-img" alt="Face photo preview"></div>
+              <figcaption>
+                <span class="file-name" id="face-name"></span>
+                <button type="button" class="textbtn" id="face-remove">Remove</button>
+              </figcaption>
+            </figure>
+            <p class="field-error" id="face-error" role="alert" hidden></p>
+          </div>
         </div>
-        <label class="dropzone" id="docDrop" for="docInput">
-          <input type="file" id="docInput" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff">
-          <img id="docPreview" class="dropzone-img hidden" alt="Document preview">
-          <span class="dropzone-text" id="docDropText">
-            <strong>DROP OR SELECT DOCUMENT IMAGE</strong>
-            <span>PASSPORT // VISA // NATIONAL ID — JPEG PREFERRED FOR ELA</span>
-          </span>
-        </label>
-        <div class="meta-line" id="docMeta">AWAITING INPUT</div>
-        <div class="presets" role="group" aria-labelledby="presetsLabel">
-          <div class="presets-head">
-            <span id="presetsLabel">QUICK DEMO PRESETS</span>
-            <span class="presets-hint" id="presetStatus">1 CLICK = DOCUMENT + FACE LOADED</span>
-          </div>
-          <div class="preset-bar">
-            <button type="button" class="preset-btn" data-doc="01_valid_passport.jpg" data-selfie="01_matching_selfie.jpg" data-expect="CLEAR" title="Valid passport + matching face. Expected: CLEAR">[VALID PASS]</button>
-            <button type="button" class="preset-btn" data-doc="02_tampered_dob_passport.jpg" data-selfie="02_matching_selfie.jpg" data-expect="REJECT" title="Edited DOB + spliced stamp. Expected: REJECT (MRZ checksum + ELA)">[TAMPERED DOB]</button>
-            <button type="button" class="preset-btn" data-doc="03_blacklisted_passport.jpg" data-selfie="03_matching_selfie.jpg" data-expect="REJECT" title="Passport P89451203 on the watchlist. Expected: REJECT">[BLACKLISTED]</button>
-            <button type="button" class="preset-btn" data-doc="04_expired_passport.jpg" data-selfie="04_matching_selfie.jpg" data-expect="REJECT" title="Expired 2023-04-10. Expected: REJECT">[EXPIRED DOC]</button>
-            <button type="button" class="preset-btn" data-doc="01_valid_passport.jpg" data-selfie="05_impersonator_selfie.jpg" data-expect="REJECT" title="Valid passport, different person. Expected: REJECT (biometric mismatch)">[IMPERSONATOR]</button>
-            <button type="button" class="preset-btn" data-doc="06_alias_passport.jpg" data-selfie="01_matching_selfie.jpg" data-expect="REJECT" title="Same face as VALID PASS on a second passport number. Run VALID PASS first. Expected: REJECT (multiple identities)">[MULTI-ID]</button>
-          </div>
+
+        <div class="verify-row">
+          <button type="button" class="btn btn-primary btn-block" id="verify-btn" disabled>Verify identity</button>
+          <p class="hint" id="verify-hint" aria-live="polite">Add a document and a face photo to continue.</p>
+          <p class="form-error" id="verify-error" role="alert" hidden></p>
         </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <span class="panel-idx">02</span>
-          <h2>LIVE BIOMETRIC CAPTURE</h2>
-          <span class="panel-tag" id="camTag">CAMERA OFF</span>
-        </div>
-        <div class="cam-frame" id="camFrame">
-          <video id="camVideo" autoplay playsinline muted class="hidden"></video>
-          <img id="selfiePreview" class="cam-still hidden" alt="Captured face">
-          <div class="cam-idle" id="camIdle">
-            <span>CAMERA STANDBY</span>
-            <span class="dim">START CAMERA OR UPLOAD A SELFIE IMAGE</span>
-          </div>
-          <div class="reticle" aria-hidden="true">
-            <span class="rc rc-tl"></span><span class="rc rc-tr"></span>
-            <span class="rc rc-bl"></span><span class="rc rc-br"></span>
-            <span class="rc-cross-h"></span><span class="rc-cross-v"></span>
-            <span class="rc-oval"></span>
-            <span class="rc-label" id="reticleLabel">ALIGN FACE IN TARGET</span>
-          </div>
-        </div>
-        <canvas id="camCanvas" class="hidden"></canvas>
-        <div class="btn-row">
-          <button type="button" class="btn btn-outline" id="btnCamStart">START CAMERA</button>
-          <button type="button" class="btn btn-cyan" id="btnCapture" disabled>CAPTURE LIVE FACE</button>
-          <button type="button" class="btn btn-outline" id="btnRetake" disabled>RETAKE</button>
-        </div>
-        <label class="btn btn-outline btn-file" for="selfieInput">
-          UPLOAD SELFIE IMAGE
-          <input type="file" id="selfieInput" accept="image/jpeg,image/png,image/webp,image/bmp">
-        </label>
-        <div class="meta-line" id="selfieMeta">NO FACE ACQUIRED</div>
-      </div>
-
-      <button type="button" class="btn btn-execute" id="btnExecute" disabled>
-        <span id="execLabel">EXECUTE AI SCREENING</span>
-        <span class="exec-timer" id="execTimer">0 ms</span>
-      </button>
-      <div class="meta-line meta-error hidden" id="execError" role="alert"></div>
-    </section>
-
-    <!-- ===================== RIGHT: FORENSICS & VERDICT TELEMETRY ===================== -->
-    <section class="col col-right" aria-label="Forensics and verdict telemetry">
-
-      <div class="verdict" id="verdictBanner" data-state="idle">
-        <div class="verdict-main">
-          <span class="verdict-label">VERDICT</span>
-          <span class="verdict-text" id="verdictText">AWAITING SCAN</span>
-        </div>
-        <div class="verdict-stats">
-          <div class="vstat">
-            <span class="vstat-label">TRUST SCORE (0-100)</span>
-            <span class="vstat-value" id="trustScore">--</span>
-            <div class="score-bar"><span id="scoreFill"></span></div>
-          </div>
-          <div class="vstat">
-            <span class="vstat-label">SCAN ID</span>
-            <span class="vstat-value vstat-small" id="scanId">--</span>
-          </div>
-          <div class="vstat">
-            <span class="vstat-label">PROCESSING TIME (ms)</span>
-            <span class="vstat-value" id="procTime">--</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <span class="panel-idx">!!</span>
-          <h2>SECURITY FLAGS</h2>
-          <span class="panel-tag" id="flagCount">0 FLAGS</span>
-        </div>
-        <ul class="flag-list" id="flagList">
-          <li class="flag flag-none">NO SCAN EXECUTED</li>
-        </ul>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <span class="panel-idx">IMG</span>
-          <h2>FORENSICS IMAGE INSPECTOR</h2>
-          <div class="seg" role="tablist" aria-label="Inspector view">
-            <button type="button" class="seg-btn active" data-view="original" role="tab">ORIGINAL DOCUMENT</button>
-            <button type="button" class="seg-btn" data-view="ela" role="tab">ELA TAMPER HEATMAP</button>
-            <button type="button" class="seg-btn" data-view="split" role="tab">SIDE-BY-SIDE</button>
-          </div>
-        </div>
-        <div class="inspector" id="inspector" data-view="original">
-          <figure class="insp-pane insp-original">
-            <img id="inspOriginal" alt="Original document" class="hidden">
-            <figcaption>ORIGINAL DOCUMENT</figcaption>
-            <div class="insp-empty" id="inspOriginalEmpty">NO DOCUMENT LOADED</div>
-          </figure>
-          <figure class="insp-pane insp-ela">
-            <img id="inspEla" alt="ELA tamper heatmap" class="hidden">
-            <figcaption>ELA TAMPER HEATMAP // Q90 RESAVE</figcaption>
-            <div class="insp-empty" id="inspElaEmpty">RUN A SCAN TO GENERATE HEATMAP</div>
-          </figure>
-        </div>
-      </div>
-
-      <div class="matrix" aria-label="Four-layer diagnostic matrix">
-        <div class="cell" id="layerMrz">
-          <div class="cell-head"><span class="cell-idx">L1</span><h3>OCR &amp; MRZ CHECKSUM</h3><span class="badge badge-na" id="mrzBadge">N/A</span></div>
-          <dl class="kv" id="mrzKv"></dl>
-        </div>
-        <div class="cell" id="layerEla">
-          <div class="cell-head"><span class="cell-idx">L2</span><h3>ELA IMAGE FORENSICS</h3><span class="badge badge-na" id="elaBadge">N/A</span></div>
-          <dl class="kv" id="elaKv"></dl>
-        </div>
-        <div class="cell" id="layerBio">
-          <div class="cell-head"><span class="cell-idx">L3</span><h3>BIOMETRIC FACE VERIFICATION</h3><span class="badge badge-na" id="bioBadge">N/A</span></div>
-          <dl class="kv" id="bioKv"></dl>
-        </div>
-        <div class="cell" id="layerDb">
-          <div class="cell-head"><span class="cell-idx">L4</span><h3>WATCHLIST &amp; MULTI-IDENTITY</h3><span class="badge badge-na" id="dbBadge">N/A</span></div>
-          <dl class="kv" id="dbKv"></dl>
-        </div>
+      <div class="samples">
+        <label for="sample-select">No document at hand?</label>
+        <select id="sample-select" disabled>
+          <option value="">Load test sample…</option>
+        </select>
+        <span class="hint" id="sample-status" aria-live="polite"></span>
       </div>
     </section>
 
-    <!-- ===================== BOTTOM: LIVE AUDIT LOG ===================== -->
-    <section class="panel audit" aria-label="Live audit log">
-      <div class="panel-head">
-        <span class="panel-idx">LOG</span>
-        <h2>LIVE AUDIT LOG</h2>
-        <span class="panel-tag" id="logTag">0 RECORDS</span>
-        <div class="head-actions">
-          <button type="button" class="btn btn-outline btn-sm" id="btnRefreshLogs">REFRESH</button>
-          <button type="button" class="btn btn-danger btn-sm" id="btnResetLogs">RESET DEMO LOGS</button>
+    <!-- ============================== RESULT ============================== -->
+    <section id="result" aria-labelledby="verdict-label" hidden>
+      <div class="card result-card">
+        <div class="verdict" id="verdict">
+          <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
+          <div class="verdict-text">
+            <h1 class="verdict-label" id="verdict-label" tabindex="-1"></h1>
+            <p class="verdict-summary" id="verdict-summary"></p>
+          </div>
         </div>
-      </div>
-      <div class="table-wrap">
-        <table class="table" id="logTable">
-          <thead>
-            <tr>
-              <th>TIME</th>
-              <th>SCAN ID</th>
-              <th>DOC #</th>
-              <th>HOLDER</th>
-              <th>NAT</th>
-              <th>SCORE</th>
-              <th>VERDICT</th>
-              <th>FLAGS</th>
-            </tr>
-          </thead>
-          <tbody id="logBody">
-            <tr><td colspan="8" class="empty-row">NO SCREENING RECORDS</td></tr>
-          </tbody>
-        </table>
+        <p class="verdict-meta" id="verdict-meta"></p>
+
+        <h2 class="section-title">Why</h2>
+        <ul class="reasons" id="reasons"></ul>
+
+        <details class="tech" id="tech">
+          <summary>Technical details &amp; forensics</summary>
+          <div class="tech-body" id="tech-body"></div>
+        </details>
+
+        <button type="button" class="btn btn-primary btn-block" id="reset-btn">Verify another document</button>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    SYNTHETIC DEMO — MRZ CHECK DIGITS PROVE INTERNAL CONSISTENCY ONLY. ALL DECISIONS REQUIRE OFFICER REVIEW.
-    <span class="sep">|</span> <a href="/docs">API DOCS</a>
+    <p>Demo system. The test samples are fictional specimen documents (issuing state “Utopia”, code UTO). Uploaded images are kept on this server only temporarily, to show the result.</p>
   </footer>
 
-  <!-- ===================== WATCHLIST MODAL ===================== -->
-  <div class="modal hidden" id="watchlistModal" role="dialog" aria-modal="true" aria-labelledby="watchlistTitle">
-    <div class="modal-box">
-      <div class="panel-head">
-        <span class="panel-idx">DB</span>
-        <h2 id="watchlistTitle">WATCHLIST DATABASE // blacklisted_docs</h2>
-        <span class="panel-tag" id="watchlistCount">0 ENTRIES</span>
-        <button type="button" class="btn btn-outline btn-sm head-actions" id="btnCloseModal" aria-label="Close watchlist">CLOSE [ESC]</button>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>DOC #</th><th>HOLDER</th><th>NAT</th><th>ALERT</th><th>REASON</th><th>FLAGGED</th></tr>
-          </thead>
-          <tbody id="watchlistBody">
-            <tr><td colspan="6" class="empty-row">LOADING…</td></tr>
-          </tbody>
-        </table>
-      </div>
+  <!-- ============================== MODALS ============================== -->
+  <dialog class="modal" id="watchlist-dialog" aria-labelledby="watchlist-title">
+    <div class="modal-head">
+      <h2 id="watchlist-title">Watchlist</h2>
+      <button type="button" class="iconbtn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8"/></svg>
+      </button>
     </div>
-  </div>
+    <div class="modal-body">
+      <p class="modal-sub">Document numbers flagged in the screening database. Any verification of these numbers fails.</p>
+      <div id="watchlist-body"></div>
+    </div>
+  </dialog>
 
-  <script src="/static/app.js"></script>
+  <dialog class="modal" id="history-dialog" aria-labelledby="history-title">
+    <div class="modal-head">
+      <h2 id="history-title">History</h2>
+      <button type="button" class="iconbtn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-subrow">
+        <p class="modal-sub" id="history-summary">Recent verifications on this server.</p>
+        <button type="button" class="textbtn" id="history-clear">Clear history</button>
+      </div>
+      <div id="history-body"></div>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
 </body>
 </html>
