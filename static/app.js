@@ -38,7 +38,7 @@
     selfiePreview: $("selfiePreview"), camTag: $("camTag"), reticleLabel: $("reticleLabel"),
     btnCamStart: $("btnCamStart"), btnCapture: $("btnCapture"), btnRetake: $("btnRetake"),
     selfieInput: $("selfieInput"), selfieMeta: $("selfieMeta"),
-    sampleSelect: $("sampleSelect"),
+    presetStatus: $("presetStatus"),
     btnExecute: $("btnExecute"), execLabel: $("execLabel"), execTimer: $("execTimer"), execError: $("execError"),
     verdictBanner: $("verdictBanner"), verdictText: $("verdictText"), trustScore: $("trustScore"),
     scoreFill: $("scoreFill"), scanId: $("scanId"), procTime: $("procTime"),
@@ -183,7 +183,7 @@
   ui.docInput.addEventListener("change", (e) => {
     const f = e.target.files && e.target.files[0];
     if (f) setDocument(f, f.name);
-    ui.sampleSelect.value = "";
+    clearPresetHighlight();
   });
 
   ["dragenter", "dragover"].forEach((evt) =>
@@ -192,7 +192,7 @@
     ui.docDrop.addEventListener(evt, (e) => { e.preventDefault(); ui.docDrop.classList.remove("dragover"); }));
   ui.docDrop.addEventListener("drop", (e) => {
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) { setDocument(f, f.name); ui.sampleSelect.value = ""; }
+    if (f) { setDocument(f, f.name); clearPresetHighlight(); }
   });
 
   // ------------------------------------------------------------------ //
@@ -319,31 +319,59 @@
     if (state.stream) stopCamera();
     setSelfie(f, f.name, "UPLOAD");
     ui.selfieInput.value = "";
-    ui.sampleSelect.value = "";
+    clearPresetHighlight();
   });
 
   // ------------------------------------------------------------------ //
-  // Demo test cases (served from /samples)
+  // QUICK DEMO PRESETS (synthetic files served from /samples)
   // ------------------------------------------------------------------ //
-  ui.sampleSelect.addEventListener("change", async () => {
-    const value = ui.sampleSelect.value;
-    if (!value) return;
-    const [docName, selfieName] = value.split("|");
+  const presetButtons = Array.from(document.querySelectorAll(".preset-btn"));
+  const sampleCache = new Map();   // file name -> Blob, so repeat clicks are instant
+
+  async function fetchSample(name) {
+    if (sampleCache.has(name)) return sampleCache.get(name);
+    const res = await fetch("/samples/" + encodeURIComponent(name));
+    if (!res.ok) throw new Error(name + " not found on server (HTTP " + res.status + ")");
+    const blob = await res.blob();
+    sampleCache.set(name, blob);
+    return blob;
+  }
+
+  function clearPresetHighlight() {
+    presetButtons.forEach((b) => b.classList.remove("active"));
+    ui.presetStatus.textContent = "1 CLICK = DOCUMENT + FACE LOADED";
+    ui.presetStatus.className = "presets-hint";
+  }
+
+  async function loadPreset(btn) {
+    const docName = btn.dataset.doc;
+    const selfieName = btn.dataset.selfie;
+    presetButtons.forEach((b) => b.classList.toggle("active", b === btn));
+    ui.presetStatus.textContent = "LOADING " + btn.textContent + "…";
+    ui.presetStatus.className = "presets-hint";
     try {
-      const [docRes, selfieRes] = await Promise.all([
-        fetch("/samples/" + encodeURIComponent(docName)),
-        fetch("/samples/" + encodeURIComponent(selfieName)),
-      ]);
-      if (!docRes.ok || !selfieRes.ok) throw new Error("sample files not found on server (run generate_samples.py)");
-      const docBlob = await docRes.blob();
-      const selfieBlob = await selfieRes.blob();
+      const [docBlob, selfieBlob] = await Promise.all([fetchSample(docName), fetchSample(selfieName)]);
       if (state.stream) stopCamera();
       setDocument(new File([docBlob], docName, { type: "image/jpeg" }), docName);
-      setSelfie(new File([selfieBlob], selfieName, { type: "image/jpeg" }), selfieName, "SAMPLE");
+      setSelfie(new File([selfieBlob], selfieName, { type: "image/jpeg" }), selfieName, "PRESET");
+      ui.presetStatus.textContent = btn.textContent + " LOADED // EXPECT " + btn.dataset.expect;
+      ui.presetStatus.className = "presets-hint ok";
     } catch (e) {
-      showError("COULD NOT LOAD TEST CASE: " + e.message);
+      btn.classList.remove("active");
+      ui.presetStatus.textContent = "PRESET FAILED";
+      ui.presetStatus.className = "presets-hint err";
+      showError("COULD NOT LOAD PRESET: " + e.message);
     }
-  });
+  }
+
+  presetButtons.forEach((btn) => btn.addEventListener("click", () => loadPreset(btn)));
+
+  // Warm the cache in the background so the first click is instant too
+  (function prefetchSamples() {
+    const names = new Set();
+    presetButtons.forEach((b) => { names.add(b.dataset.doc); names.add(b.dataset.selfie); });
+    names.forEach((n) => fetchSample(n).catch(() => {}));
+  })();
 
   // ------------------------------------------------------------------ //
   // Screening execution

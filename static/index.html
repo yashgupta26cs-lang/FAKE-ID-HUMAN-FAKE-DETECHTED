@@ -55,6 +55,20 @@
           </span>
         </label>
         <div class="meta-line" id="docMeta">AWAITING INPUT</div>
+        <div class="presets" role="group" aria-labelledby="presetsLabel">
+          <div class="presets-head">
+            <span id="presetsLabel">QUICK DEMO PRESETS</span>
+            <span class="presets-hint" id="presetStatus">1 CLICK = DOCUMENT + FACE LOADED</span>
+          </div>
+          <div class="preset-bar">
+            <button type="button" class="preset-btn" data-doc="01_valid_passport.jpg" data-selfie="01_matching_selfie.jpg" data-expect="CLEAR" title="Valid passport + matching face. Expected: CLEAR">[VALID PASS]</button>
+            <button type="button" class="preset-btn" data-doc="02_tampered_dob_passport.jpg" data-selfie="02_matching_selfie.jpg" data-expect="REJECT" title="Edited DOB + spliced stamp. Expected: REJECT (MRZ checksum + ELA)">[TAMPERED DOB]</button>
+            <button type="button" class="preset-btn" data-doc="03_blacklisted_passport.jpg" data-selfie="03_matching_selfie.jpg" data-expect="REJECT" title="Passport P89451203 on the watchlist. Expected: REJECT">[BLACKLISTED]</button>
+            <button type="button" class="preset-btn" data-doc="04_expired_passport.jpg" data-selfie="04_matching_selfie.jpg" data-expect="REJECT" title="Expired 2023-04-10. Expected: REJECT">[EXPIRED DOC]</button>
+            <button type="button" class="preset-btn" data-doc="01_valid_passport.jpg" data-selfie="05_impersonator_selfie.jpg" data-expect="REJECT" title="Valid passport, different person. Expected: REJECT (biometric mismatch)">[IMPERSONATOR]</button>
+            <button type="button" class="preset-btn" data-doc="06_alias_passport.jpg" data-selfie="01_matching_selfie.jpg" data-expect="REJECT" title="Same face as VALID PASS on a second passport number. Run VALID PASS first. Expected: REJECT (multiple identities)">[MULTI-ID]</button>
+          </div>
+        </div>
       </div>
 
       <div class="panel">
@@ -89,22 +103,6 @@
           <input type="file" id="selfieInput" accept="image/jpeg,image/png,image/webp,image/bmp">
         </label>
         <div class="meta-line" id="selfieMeta">NO FACE ACQUIRED</div>
-      </div>
-
-      <div class="panel panel-compact">
-        <div class="panel-head">
-          <span class="panel-idx">03</span>
-          <h2>DEMO TEST CASES</h2>
-        </div>
-        <select id="sampleSelect" class="select" aria-label="Load a synthetic test case">
-          <option value="">— LOAD SYNTHETIC TEST PAIR —</option>
-          <option value="01_valid_passport.jpg|01_matching_selfie.jpg">01 // VALID PASSPORT + MATCHING FACE → CLEAR</option>
-          <option value="02_tampered_dob_passport.jpg|02_matching_selfie.jpg">02 // TAMPERED DOB + SPLICED STAMP → REJECT</option>
-          <option value="03_blacklisted_passport.jpg|03_matching_selfie.jpg">03 // WATCHLISTED PASSPORT → REJECT</option>
-          <option value="04_expired_passport.jpg|04_matching_selfie.jpg">04 // EXPIRED PASSPORT → REJECT</option>
-          <option value="01_valid_passport.jpg|05_impersonator_selfie.jpg">05 // IMPERSONATOR FACE → REJECT</option>
-          <option value="06_alias_passport.jpg|01_matching_selfie.jpg">06 // SAME FACE, SECOND PASSPORT → REJECT (RUN 01 FIRST)</option>
-        </select>
       </div>
 
       <button type="button" class="btn btn-execute" id="btnExecute" disabled>

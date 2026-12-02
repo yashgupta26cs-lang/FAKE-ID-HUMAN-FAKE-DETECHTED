@@ -252,6 +252,35 @@ h3 { font-size: 11px; }
 }
 .select:focus { outline: 2px solid var(--cyan); }
 
+.presets { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.presets-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 10px; letter-spacing: 0.1em; }
+.presets-head > span:first-child { color: var(--cyan); font-weight: 800; }
+.presets-hint { color: var(--text-faint); }
+.presets-hint.ok { color: var(--clear); }
+.presets-hint.err { color: var(--reject); }
+.preset-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line-strong); }
+.preset-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 8px 4px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 0;
+  border-right: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.preset-btn:nth-child(3n) { border-right: 0; }
+.preset-btn:nth-last-child(-n+3) { border-bottom: 0; }
+.preset-btn:hover:not(:disabled) { color: var(--cyan); background: var(--cyan-dim); }
+.preset-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.preset-btn[data-expect="CLEAR"] { color: var(--clear); }
+.preset-btn.active { background: var(--cyan); color: #001318; }
+.preset-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
 /* ============================ DROPZONE ============================ */
 .dropzone {
   position: relative;
@@ -550,4 +579,9 @@ h3 { font-size: 11px; }
   .seg-btn { flex: 1 1 0; padding: 6px 4px; }
   .flag { grid-template-columns: minmax(0, 1fr); }
   .btn-row { grid-template-columns: 1fr; }
+  .preset-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preset-btn:nth-child(3n) { border-right: 1px solid var(--line-strong); }
+  .preset-btn:nth-child(2n) { border-right: 0; }
+  .preset-btn:nth-last-child(-n+3) { border-bottom: 1px solid var(--line-strong); }
+  .preset-btn:nth-last-child(-n+2) { border-bottom: 0; }
 }

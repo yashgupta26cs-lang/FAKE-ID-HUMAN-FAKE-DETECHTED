@@ -42,7 +42,7 @@ docker run -p 10000:10000 veriborder
 ```
 
 ## Demo test cases
-Pick them from **DEMO TEST CASES** in the console, or send them with curl.
+Click a button in the **QUICK DEMO PRESETS** bar (01 DOCUMENT ACQUISITION panel), or send them with curl. The server generates `sample_docs/` on startup if it is missing.
 
 | Document | Selfie | Expected |
 |---|---|---|

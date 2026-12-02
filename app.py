@@ -16,7 +16,7 @@ GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries
 GET    /api/health     liveness probe
-GET    /samples/...    synthetic test documents (when sample_docs/ exists)
+GET    /samples/...    synthetic test documents (auto-generated on startup if missing)
 """
 
 from __future__ import annotations
@@ -48,8 +48,34 @@ DUPLICATE_FACE_THRESHOLD = float(os.environ.get("VERIBORDER_DUPLICATE_THRESHOLD"
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "TIFF", "MPO"}
 FORMAT_EXT = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif"}
 
+REQUIRED_SAMPLES = (
+    "01_valid_passport.jpg", "01_matching_selfie.jpg",
+    "02_tampered_dob_passport.jpg", "02_matching_selfie.jpg",
+    "03_blacklisted_passport.jpg", "03_matching_selfie.jpg",
+    "04_expired_passport.jpg", "04_matching_selfie.jpg",
+    "05_impersonator_selfie.jpg", "06_alias_passport.jpg",
+)
+
 os.makedirs(STATIC_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+def ensure_sample_docs() -> None:
+    """Create sample_docs/ with generate_samples.py when it is missing or incomplete."""
+    os.makedirs(SAMPLES_DIR, exist_ok=True)
+    missing = [f for f in REQUIRED_SAMPLES if not os.path.isfile(os.path.join(SAMPLES_DIR, f))]
+    if not missing:
+        return
+    try:
+        import generate_samples
+
+        generate_samples.generate(SAMPLES_DIR)
+        print(f"[VeriBorder] Generated synthetic samples in {SAMPLES_DIR}")
+    except Exception as exc:  # noqa: BLE001 - the API must still start without demo files
+        print(f"[VeriBorder] WARNING: could not generate samples ({exc}); demo presets disabled")
+
+
+ensure_sample_docs()
 
 PLACEHOLDER_INDEX = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -79,9 +105,8 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
-if os.path.isdir(SAMPLES_DIR):
-    # Synthetic test documents (created by generate_samples.py) for one-click demo loading
-    app.mount("/samples", StaticFiles(directory=SAMPLES_DIR), name="samples")
+# Synthetic test documents for the QUICK DEMO PRESETS bar, served at /samples
+app.mount("/samples", StaticFiles(directory=SAMPLES_DIR), name="samples")
 
 
 # --------------------------------------------------------------------------- #
