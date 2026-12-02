@@ -1,0 +1,302 @@
+"""
+VeriBorder AI - SQLite persistence layer
+========================================
+
+Tables
+------
+blacklisted_docs : watchlist of stolen / forged / wanted documents
+scan_history     : every screening decision with its biometric face signature
+
+All watchlist records below are FICTIONAL demo data.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterator, List, Optional, Sequence
+
+import numpy as np
+
+DB_PATH = os.environ.get(
+    "VERIBORDER_DB",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "border_security.db"),
+)
+
+_WRITE_LOCK = threading.Lock()
+
+SEED_BLACKLIST = [
+    ("P89451203", "DMITRI ANTON VOLKOV", "UTO",
+     "INTERPOL RED NOTICE - wanted for organised document fraud", "RED", "2024-11-03"),
+    ("X00192834", "MARA ELISE KOVAC", "HRV",
+     "STOLEN BLANK DOCUMENT - reported stolen from issuing office (SLTD)", "ORANGE", "2025-02-17"),
+    ("Z77412098", "CONOR JAMES WALSH", "IRL",
+     "FORGED DOCUMENT - counterfeit data page seized at port of entry", "RED", "2023-08-29"),
+    ("M44109283", "JONAS PETER LINDQVIST", "SWE",
+     "LOST/STOLEN PASSPORT - holder reported loss, document revoked", "YELLOW", "2025-06-05"),
+    ("K90218374", "ANA LUCIA FERREIRA", "BRA",
+     "BORDER WATCHLIST - prior immigration fraud, mandatory secondary", "ORANGE", "2024-04-22"),
+]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _normalise_doc_number(doc_number: Optional[str]) -> str:
+    return (doc_number or "").upper().replace("<", "").replace(" ", "").strip()
+
+
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    """Short-lived connection per operation (safe across FastAPI worker threads)."""
+    conn = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """Create tables/indexes and pre-seed the watchlist (idempotent)."""
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    with _WRITE_LOCK, get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS blacklisted_docs (
+                doc_number   TEXT PRIMARY KEY,
+                holder_name  TEXT,
+                nationality  TEXT,
+                reason       TEXT,
+                alert_level  TEXT,
+                flagged_date TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scan_history (
+                scan_id             TEXT PRIMARY KEY,
+                doc_number          TEXT,
+                holder_name         TEXT,
+                nationality         TEXT,
+                dob                 TEXT,
+                expiry_date         TEXT,
+                trust_score         INTEGER,
+                verdict             TEXT,
+                flags_json          TEXT,
+                face_signature_json TEXT,
+                timestamp           TEXT
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_ts ON scan_history(timestamp)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_doc ON scan_history(doc_number)")
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO blacklisted_docs
+                (doc_number, holder_name, nationality, reason, alert_level, flagged_date)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            SEED_BLACKLIST,
+        )
+
+
+def check_blacklist(doc_number: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Return the watchlist record for a stolen / forged / blacklisted document, else None."""
+    doc = _normalise_doc_number(doc_number)
+    if not doc:
+        return None
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM blacklisted_docs WHERE UPPER(doc_number) = ?", (doc,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_blacklist() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM blacklisted_docs ORDER BY "
+            "CASE alert_level WHEN 'RED' THEN 0 WHEN 'ORANGE' THEN 1 WHEN 'YELLOW' THEN 2 ELSE 3 END, "
+            "flagged_date DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _cosine(a: np.ndarray, b: np.ndarray) -> float:
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    if na < 1e-9 or nb < 1e-9 or a.shape != b.shape:
+        return 0.0
+    return float(np.dot(a, b) / (na * nb))
+
+
+def check_multiple_identities(
+    doc_number: Optional[str],
+    face_signature: Optional[Sequence[float]],
+    threshold: float = 0.82,
+    max_records: int = 5000,
+) -> List[Dict[str, Any]]:
+    """
+    Detect the same face presented under a DIFFERENT document number.
+
+    Compares the current biometric signature against stored signatures from
+    earlier scans (cosine similarity). Returns one entry per other document
+    number whose best similarity is >= threshold, strongest first.
+    """
+    if face_signature is None or len(face_signature) == 0:
+        return []
+    current_doc = _normalise_doc_number(doc_number)
+    probe = np.asarray(face_signature, dtype=np.float32)
+
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT scan_id, doc_number, holder_name, nationality, verdict,
+                   face_signature_json, timestamp
+            FROM scan_history
+            WHERE face_signature_json IS NOT NULL AND face_signature_json != ''
+            ORDER BY timestamp DESC
+            LIMIT ?
+            """,
+            (max_records,),
+        ).fetchall()
+
+    best: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        other_doc = _normalise_doc_number(r["doc_number"])
+        if not other_doc or other_doc == current_doc:
+            continue
+        try:
+            sig = np.asarray(json.loads(r["face_signature_json"]), dtype=np.float32)
+        except (ValueError, TypeError):
+            continue
+        sim = _cosine(probe, sig)
+        if sim >= threshold and (other_doc not in best or sim > best[other_doc]["similarity"]):
+            best[other_doc] = {
+                "scan_id": r["scan_id"],
+                "doc_number": other_doc,
+                "holder_name": r["holder_name"],
+                "nationality": r["nationality"],
+                "previous_verdict": r["verdict"],
+                "similarity": round(sim, 4),
+                "timestamp": r["timestamp"],
+            }
+    return sorted(best.values(), key=lambda d: d["similarity"], reverse=True)
+
+
+def save_scan_record(
+    scan_id: str,
+    doc_number: Optional[str],
+    holder_name: Optional[str],
+    nationality: Optional[str],
+    dob: Optional[str],
+    expiry_date: Optional[str],
+    trust_score: int,
+    verdict: str,
+    flags: List[Dict[str, Any]],
+    face_signature: Optional[Sequence[float]],
+    timestamp: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist one screening decision."""
+    record = {
+        "scan_id": scan_id,
+        "doc_number": _normalise_doc_number(doc_number) or None,
+        "holder_name": holder_name,
+        "nationality": nationality,
+        "dob": dob,
+        "expiry_date": expiry_date,
+        "trust_score": int(trust_score),
+        "verdict": verdict,
+        "flags_json": json.dumps(flags, ensure_ascii=False),
+        "face_signature_json": json.dumps([round(float(x), 6) for x in face_signature]) if face_signature else None,
+        "timestamp": timestamp or _now_iso(),
+    }
+    with _WRITE_LOCK, get_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO scan_history
+                (scan_id, doc_number, holder_name, nationality, dob, expiry_date,
+                 trust_score, verdict, flags_json, face_signature_json, timestamp)
+            VALUES (:scan_id, :doc_number, :holder_name, :nationality, :dob, :expiry_date,
+                    :trust_score, :verdict, :flags_json, :face_signature_json, :timestamp)
+            """,
+            record,
+        )
+    return record
+
+
+def get_recent_scans(limit: int = 15) -> List[Dict[str, Any]]:
+    """Most recent scans, newest first (face vectors omitted to keep payloads small)."""
+    limit = max(1, min(int(limit), 500))
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT scan_id, doc_number, holder_name, nationality, dob, expiry_date,
+                   trust_score, verdict, flags_json, timestamp
+            FROM scan_history
+            ORDER BY timestamp DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["flags"] = json.loads(item.pop("flags_json") or "[]")
+        except ValueError:
+            item["flags"] = []
+        out.append(item)
+    return out
+
+
+def get_scan_metrics() -> Dict[str, int]:
+    """Live terminal counters: total scanned, cleared, flagged, rejected."""
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN verdict LIKE 'CLEAR%'  THEN 1 ELSE 0 END) AS cleared,
+                SUM(CASE WHEN verdict LIKE 'FLAG%'   THEN 1 ELSE 0 END) AS flagged,
+                SUM(CASE WHEN verdict LIKE 'REJECT%' THEN 1 ELSE 0 END) AS rejected,
+                AVG(trust_score) AS avg_score
+            FROM scan_history
+            """
+        ).fetchone()
+    return {
+        "total_scanned": int(row["total"] or 0),
+        "cleared": int(row["cleared"] or 0),
+        "flagged": int(row["flagged"] or 0),
+        "rejected": int(row["rejected"] or 0),
+        "average_trust_score": round(float(row["avg_score"]), 1) if row["avg_score"] is not None else None,
+    }
+
+
+def clear_scan_history() -> int:
+    """Delete all scan records (demo reset). Returns number of rows removed."""
+    with _WRITE_LOCK, get_connection() as conn:
+        cur = conn.execute("DELETE FROM scan_history")
+        removed = cur.rowcount
+    with get_connection() as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return int(removed or 0)
+
+
+if __name__ == "__main__":
+    init_db()
+    print(f"[VeriBorder] Database ready at {DB_PATH}")
+    for entry in get_blacklist():
+        print(f"  {entry['doc_number']}  {entry['alert_level']:6s}  {entry['holder_name']}  - {entry['reason']}")

@@ -1,0 +1,22 @@
+# Render Blueprint - VeriBorder AI
+# Deploy: Render Dashboard -> New -> Blueprint -> select this repository.
+services:
+  - type: web
+    name: veriborder-ai
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: VERIBORDER_MAX_UPLOAD_MB
+        value: "12"
+      - key: VERIBORDER_MAX_STORED_UPLOADS
+        value: "300"
+      - key: VERIBORDER_DUPLICATE_THRESHOLD
+        value: "0.82"
