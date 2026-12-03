@@ -114,6 +114,11 @@
   const verifyHint = $("verify-hint");
   const verifyError = $("verify-error");
 
+  const workspaceCard = $("workspace-card");
+  const ticker = $("scan-ticker");
+  const tickerItems = Array.from(ticker.querySelectorAll("li"));
+  const statusPill = $("status-pill");
+  const statusPillText = statusPill.querySelector(".status-text-main");
   const sampleSelect = $("sample-select");
   const sampleStatus = $("sample-status");
 
@@ -437,6 +442,40 @@
     }
   });
 
+  // ------------------------------------------------------------------ scan state (laser sweep + ticker)
+  let tickerTimer = null;
+
+  function setTickerStep(i) {
+    tickerItems.forEach((li, k) => {
+      li.classList.toggle("is-done", k < i);
+      li.classList.toggle("is-active", k === i);
+    });
+  }
+
+  function startScan() {
+    workspaceCard.classList.add("is-scanning");
+    statusPill.classList.add("is-busy");
+    statusPillText.textContent = "SCANNING";
+    ticker.hidden = false;
+    let step = 0;
+    setTickerStep(step);
+    tickerTimer = setInterval(() => {
+      if (step < tickerItems.length - 1) setTickerStep(++step);   // last step stays active until the result arrives
+    }, 1300);
+  }
+
+  function stopScan() {
+    clearInterval(tickerTimer);
+    tickerTimer = null;
+    workspaceCard.classList.remove("is-scanning");
+    statusPill.classList.remove("is-busy");
+    statusPillText.textContent = "SYSTEM READY";
+    ticker.hidden = true;
+    setTickerStep(-1);
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
   // ------------------------------------------------------------------ verification
   async function verify() {
     if (!state.doc || !state.face || state.busy) return;
@@ -444,7 +483,9 @@
     hide(verifyError);
     verifyBtn.disabled = true;
     verifyBtn.textContent = "Verifying…";
-    verifyHint.textContent = "Checking for edits, reading the security code, comparing faces and screening the watchlist.";
+    verifyHint.textContent = "Running the 4-layer check on both images.";
+    startScan();
+    const started = performance.now();
     const slow = setTimeout(() => {
       verifyHint.textContent = "Still working. If the server was asleep it can take up to a minute to wake up.";
     }, 7000);
@@ -461,6 +502,9 @@
         const detail = data && typeof data.detail === "string" ? data.detail : null;
         throw new Error(detail || `Verification failed (error ${res.status}). Try again.`);
       }
+      const elapsed = performance.now() - started;
+      if (elapsed < 1600) await wait(1600 - elapsed);   // let the sweep be seen on fast servers
+      setTickerStep(tickerItems.length);
       stopCamera();
       renderResult(data);
     } catch (err) {
@@ -470,6 +514,7 @@
       show(verifyError, msg);
     } finally {
       clearTimeout(slow);
+      stopScan();
       state.busy = false;
       verifyBtn.textContent = "Verify identity";
       updateVerify();
@@ -893,6 +938,148 @@
       loadHistory();
     }
   });
+
+  // ------------------------------------------------------------------ hero circuit background
+  // Faint orthogonal traces, a few line icons (shield, fingerprint, passport grid)
+  // and slow pulse dots running along the traces. Opacity stays at 0.06-0.12.
+  function circuitBackground(canvas) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let W = 0, H = 0, dpr = 1, traces = [], icons = [], pulses = [], raf = 0, last = 0;
+
+    let seed = 20261203;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    const G = 28;   // grid step
+
+    function build() {
+      seed = 20261203;
+      traces = []; icons = []; pulses = [];
+      const cols = Math.ceil(W / G), rows = Math.ceil(H / G);
+      const n = Math.max(10, Math.round((W * H) / 26000));
+      for (let t = 0; t < n; t++) {
+        let x = Math.floor(rnd() * cols) * G, y = Math.floor(rnd() * rows) * G;
+        const pts = [[x, y]];
+        let horizontal = rnd() < 0.6;
+        const segs = 2 + Math.floor(rnd() * 3);
+        for (let k = 0; k < segs; k++) {
+          const len = (2 + Math.floor(rnd() * 6)) * G * (rnd() < 0.5 ? -1 : 1);
+          if (horizontal) x += len; else y += len;
+          if (k > 0 && rnd() < 0.5) {   // 45-degree jog, like a PCB trace
+            const d = G * (rnd() < 0.5 ? -1 : 1);
+            x += d; y += d;
+          }
+          pts.push([x, y]);
+          horizontal = !horizontal;
+        }
+        let total = 0;
+        const lens = [];
+        for (let k = 1; k < pts.length; k++) {
+          const l = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+          lens.push(l); total += l;
+        }
+        traces.push({ pts, lens, total });
+      }
+      const kinds = ["shield", "finger", "passport"];
+      const ni = Math.max(3, Math.round(W / 260));
+      for (let i = 0; i < ni; i++) {
+        icons.push({ kind: kinds[i % 3], x: 40 + rnd() * (W - 80), y: 30 + rnd() * (H - 60), s: 26 + rnd() * 16 });
+      }
+      for (let i = 0; i < Math.min(traces.length, 14); i++) {
+        pulses.push({ tr: traces[Math.floor(rnd() * traces.length)], d: rnd(), v: 0.018 + rnd() * 0.025 });
+      }
+    }
+
+    function pointAt(tr, f) {
+      let dist = f * tr.total;
+      for (let k = 0; k < tr.lens.length; k++) {
+        if (dist <= tr.lens[k]) {
+          const a = tr.pts[k], b = tr.pts[k + 1], u = tr.lens[k] ? dist / tr.lens[k] : 0;
+          return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+        }
+        dist -= tr.lens[k];
+      }
+      return tr.pts[tr.pts.length - 1];
+    }
+
+    function drawIcon(ic) {
+      const { x, y, s } = ic;
+      ctx.beginPath();
+      if (ic.kind === "shield") {
+        ctx.moveTo(x, y - s / 2); ctx.lineTo(x + s * 0.42, y - s * 0.32); ctx.lineTo(x + s * 0.42, y + s * 0.05);
+        ctx.quadraticCurveTo(x + s * 0.38, y + s * 0.38, x, y + s / 2);
+        ctx.quadraticCurveTo(x - s * 0.38, y + s * 0.38, x - s * 0.42, y + s * 0.05);
+        ctx.lineTo(x - s * 0.42, y - s * 0.32); ctx.closePath();
+        ctx.moveTo(x - s * 0.3, y); ctx.lineTo(x + s * 0.3, y);
+      } else if (ic.kind === "finger") {
+        for (let r = s * 0.12; r <= s * 0.5; r += s * 0.1) {
+          ctx.moveTo(x - r, y + s * 0.1); ctx.arc(x, y + s * 0.1, r, Math.PI, Math.PI * 1.95);
+        }
+      } else {
+        ctx.rect(x - s * 0.36, y - s / 2, s * 0.72, s);
+        ctx.rect(x - s * 0.24, y - s * 0.36, s * 0.22, s * 0.28);
+        for (let k = 0; k < 3; k++) { ctx.moveTo(x + s * 0.04, y - s * 0.3 + k * s * 0.1); ctx.lineTo(x + s * 0.26, y - s * 0.3 + k * s * 0.1); }
+        ctx.moveTo(x - s * 0.28, y + s * 0.28); ctx.lineTo(x + s * 0.28, y + s * 0.28);
+        ctx.moveTo(x - s * 0.28, y + s * 0.38); ctx.lineTo(x + s * 0.28, y + s * 0.38);
+      }
+      ctx.stroke();
+    }
+
+    function drawStatic() {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.10)";
+      for (const tr of traces) {
+        ctx.beginPath();
+        tr.pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        ctx.stroke();
+        const [ex, ey] = tr.pts[tr.pts.length - 1];
+        ctx.strokeRect(ex - 2.5, ey - 2.5, 5, 5);   // pad at the end of each trace
+      }
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+      ctx.lineWidth = 1.2;
+      icons.forEach(drawIcon);
+    }
+
+    function frame(t) {
+      raf = requestAnimationFrame(frame);
+      if (t - last < 33) return;   // ~30 fps is plenty for slow pulses
+      const dt = Math.min(0.1, (t - (last || t)) / 1000);
+      last = t;
+      drawStatic();
+      for (const p of pulses) {
+        p.d = (p.d + p.v * dt * (600 / Math.max(p.tr.total, 60))) % 1;
+        const [px, py] = pointAt(p.tr, p.d);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
+        ctx.fillRect(px - 4, py - 4, 8, 8);
+        ctx.fillStyle = "rgba(186, 230, 253, 0.12)";
+        ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+      }
+    }
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      build();
+      drawStatic();
+    }
+
+    function run() {
+      cancelAnimationFrame(raf);
+      if (!reduce && !document.hidden) { last = 0; raf = requestAnimationFrame(frame); }
+    }
+
+    resize();
+    run();
+    let rt = null;
+    window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { resize(); run(); }, 150); });
+    document.addEventListener("visibilitychange", run);
+  }
+
+  try { circuitBackground($("circuit-bg")); } catch (_) { /* decorative only */ }
 
   // ------------------------------------------------------------------ start
   setMode("webcam", false);
