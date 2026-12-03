@@ -1081,6 +1081,85 @@
 
   try { circuitBackground($("circuit-bg")); } catch (_) { /* decorative only */ }
 
+  // ------------------------------------------------------------------ security symbols background
+  // Thin-stroke security icons and monospace MRZ / checksum glyphs, placed on a
+  // jittered grid (so they never clump) and drifting slowly with CSS.
+  const SYMBOL_ICONS = {
+    shield: '<path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+    fingerprint: '<path d="M6.5 17c1-2 1.5-4 1.5-6a4 4 0 018 0c0 3-.5 6-2 9"/><path d="M9.5 21c1.5-3 2.5-6 2.5-10"/><path d="M4 13c0-1 .1-2 .3-3A8 8 0 0120 11c0 2-.2 4-.6 6"/><path d="M3 7.5A10 10 0 0121 8"/>',
+    padlock: '<rect x="5" y="10.5" width="14" height="10"/><path d="M8 10.5V7a4 4 0 018 0v3.5"/><path d="M12 14.5v2.5"/>',
+    facescan: '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M12 7.5v9M7.5 12h9"/>',
+    passport: '<rect x="5" y="2.5" width="14" height="19"/><circle cx="12" cy="9.5" r="3"/><path d="M8 16h8M8 18.5h8"/>',
+    idcard: '<rect x="2.5" y="5" width="19" height="14"/><rect x="5" y="8" width="5" height="6"/><path d="M12.5 9h6M12.5 12h6M12.5 15h4"/>',
+    magnifier: '<rect x="3" y="2.5" width="11" height="14"/><path d="M5.5 6h6M5.5 9h4"/><circle cx="15" cy="15" r="4"/><path d="M18 18l3.5 3.5"/>',
+    key: '<circle cx="7.5" cy="12" r="3.5"/><path d="M11 12h10M17 12v3.5M20 12v2.5"/><rect x="19.5" y="3" width="2" height="2"/><path d="M20.5 5v3"/>',
+    badge: '<path d="M12 2.5l2.4 1.7 2.9-.1.9 2.8 2.4 1.7-.9 2.8.9 2.8-2.4 1.7-.9 2.8-2.9-.1L12 21.5l-2.4-1.7-2.9.1-.9-2.8-2.4-1.7.9-2.8-.9-2.8 2.4-1.7.9-2.8 2.9.1z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  };
+  const SYMBOL_GLYPHS = ["P<UTO<<<", "<<<900314", "ICAO-9303", "ELA", "SHA-256", "VERIFIED", "MOD-10", "[ + ]", "TD3", "<<<<<<<<"];
+
+  function symbolField(container, opts) {
+    if (!container) return;
+    let seed = opts.seed;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    const iconKeys = Object.keys(SYMBOL_ICONS);
+
+    function build() {
+      seed = opts.seed;
+      const W = container.clientWidth || window.innerWidth;
+      const H = container.clientHeight || window.innerHeight;
+      const cell = W < 600 ? opts.cell * 0.8 : opts.cell;
+      const cols = Math.max(2, Math.round(W / cell));
+      const rows = Math.max(2, Math.round(H / cell));
+      const cw = W / cols, ch = H / rows;
+      const frag = document.createDocumentFragment();
+      let n = 0;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (rnd() < opts.skip) continue;   // leave breathing room
+          const el = document.createElement("span");
+          el.className = "sym";
+          const isText = (n + r) % 3 === 2;
+          if (isText) {
+            el.classList.add("sym-text");
+            el.textContent = SYMBOL_GLYPHS[Math.floor(rnd() * SYMBOL_GLYPHS.length)];
+          } else {
+            const size = Math.round(opts.size[0] + rnd() * (opts.size[1] - opts.size[0]));
+            el.style.width = el.style.height = size + "px";
+            el.innerHTML = `<svg viewBox="0 0 24 24">${SYMBOL_ICONS[iconKeys[Math.floor(rnd() * iconKeys.length)]]}</svg>`;
+          }
+          el.style.left = Math.round(c * cw + rnd() * cw * 0.6) + "px";
+          el.style.top = Math.round(r * ch + rnd() * ch * 0.6) + "px";
+          el.style.setProperty("--sym-color", rnd() < 0.5 ? opts.colors[0] : opts.colors[1]);
+          el.style.setProperty("--sym-op", (opts.opacity[0] + rnd() * (opts.opacity[1] - opts.opacity[0])).toFixed(3));
+          el.style.setProperty("--dur", Math.round(20 + rnd() * 18) + "s");
+          el.style.setProperty("--delay", (-rnd() * 30).toFixed(1) + "s");
+          el.style.setProperty("--dx", Math.round((rnd() - 0.5) * 36) + "px");
+          el.style.setProperty("--dy", Math.round(14 + rnd() * 22) * (rnd() < 0.5 ? -1 : 1) + "px");
+          el.style.setProperty("--rot", Math.round((rnd() - 0.5) * 16) + "deg");
+          frag.append(el);
+          n++;
+        }
+      }
+      container.replaceChildren(frag);
+    }
+
+    build();
+    let t = null, lastW = window.innerWidth;
+    window.addEventListener("resize", () => {
+      if (Math.abs(window.innerWidth - lastW) < 40) return;   // ignore mobile URL-bar height changes
+      lastW = window.innerWidth;
+      clearTimeout(t);
+      t = setTimeout(build, 200);
+    });
+  }
+
+  try {
+    symbolField($("symbols-hero"), { seed: 9303, cell: 120, skip: 0.3, size: [20, 30],
+      colors: ["#93C5FD", "#FFFFFF"], opacity: [0.08, 0.14] });
+    symbolField($("symbols-page"), { seed: 256, cell: 130, skip: 0.25, size: [20, 30],
+      colors: ["#334155", "#1E3A8A"], opacity: [0.05, 0.09] });
+  } catch (_) { /* decorative only */ }
+
   // ------------------------------------------------------------------ start
   setMode("webcam", false);
   updateVerify();
