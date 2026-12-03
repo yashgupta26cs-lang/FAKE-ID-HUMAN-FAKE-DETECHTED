@@ -1154,10 +1154,10 @@
   }
 
   try {
-    symbolField($("symbols-hero"), { seed: 9303, cell: 120, skip: 0.3, size: [20, 30],
-      colors: ["#93C5FD", "#FFFFFF"], opacity: [0.08, 0.14] });
-    symbolField($("symbols-page"), { seed: 256, cell: 130, skip: 0.25, size: [20, 30],
-      colors: ["#334155", "#1E3A8A"], opacity: [0.05, 0.09] });
+    symbolField($("symbols-hero"), { seed: 9303, cell: 120, skip: 0.3, size: [26, 38],
+      colors: ["#93C5FD", "#FFFFFF"], opacity: [0.22, 0.30] });
+    symbolField($("symbols-page"), { seed: 256, cell: 130, skip: 0.25, size: [26, 38],
+      colors: ["#334155", "#1E3A8A"], opacity: [0.14, 0.20] });
   } catch (_) { /* decorative only */ }
 
   // ------------------------------------------------------------------ start
