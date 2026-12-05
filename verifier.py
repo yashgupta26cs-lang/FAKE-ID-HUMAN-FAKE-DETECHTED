@@ -34,6 +34,7 @@ import cv2
 import numpy as np
 import pytesseract
 from mrz.checker.td3 import TD3CodeChecker
+from mrz.checker.mrva import MRVACodeChecker
 from PIL import Image, ImageOps, JpegImagePlugin
 
 # --------------------------------------------------------------------------- #
@@ -48,8 +49,19 @@ ELA_MIN_CLUSTER_BLOCKS = 12          # connected anomalous blocks needed to call
 ELA_TAMPER_PERCENT = 0.5             # % of textured blocks that must be anomalous
 ELA_ABS_FLOOR = 0.30                 # minimum mean block error (0-255 scale) to be an outlier
 ELA_GRADIENT_BINS = 8                # edge-density bins used for the per-bin robust baseline
-ELA_Z_THRESHOLD = 6.0                # robust z-score (median/MAD) needed to mark a block anomalous
+ELA_Z_THRESHOLD = 4.0                # robust z-score (median/MAD) needed to mark a block anomalous
+ELA_CRITICAL_CLUSTER_BLOCKS = 24     # a single splice this large (>= 6144 px^2) is treated as forgery
 
+# Primary biometric engine: OpenCV DNN (YuNet face detector + SFace 128-D face embedding,
+# both ONNX models run by cv2.dnn - no TensorFlow / PyTorch). Thresholds are cosine similarity
+# of L2-normalised SFace embeddings (OpenCV's published same-person threshold is 0.363).
+_MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+SFACE_MODEL = os.path.join(_MODEL_DIR, "face_recognition_sface_2021dec.onnx")
+YUNET_MODEL = os.path.join(_MODEL_DIR, "face_detection_yunet_2023mar.onnx")
+SFACE_MATCH_THRESHOLD = 0.50         # >= : same person (auto-clear)
+SFACE_REVIEW_THRESHOLD = 0.363       # between review and match -> manual review; below -> mismatch
+
+# Fallback engine (models missing): Haar cascade + LBP/structure descriptor
 FACE_MATCH_THRESHOLD = 0.86          # cosine similarity required for ID <-> selfie match
 FACE_REVIEW_THRESHOLD = 0.78         # between review and match -> manual review
 FACE_DESCRIPTOR_SIZE = 96
@@ -72,6 +84,15 @@ for _name in (
         _clf = cv2.CascadeClassifier(_path)
         if not _clf.empty():
             _FACE_CASCADES.append(_clf)
+
+_YUNET = None
+_SFACE = None
+try:
+    if os.path.isfile(SFACE_MODEL) and os.path.isfile(YUNET_MODEL):
+        _YUNET = cv2.FaceDetectorYN.create(YUNET_MODEL, "", (320, 320), 0.6, 0.3, 5000)
+        _SFACE = cv2.FaceRecognizerSF.create(SFACE_MODEL, "")
+except (cv2.error, AttributeError) as _exc:  # older OpenCV or unreadable model -> Haar/LBP fallback
+    _YUNET = _SFACE = None
 
 _EYE_CASCADE: Optional[cv2.CascadeClassifier] = None
 _eye_path = os.path.join(_CASCADE_DIR, "haarcascade_eye.xml")
@@ -144,11 +165,12 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
         res_rgb = np.asarray(rs.convert("RGB"), dtype=np.uint8)
     buf.close()
 
-    # Pixel-wise RGB error, strongest channel (uint8 ops keep the memory footprint small)
-    diff = cv2.absdiff(orig_rgb, res_rgb).max(axis=2)              # H x W uint8
-    del res_rgb
+    # Pixel-wise LUMA error. Chroma is stored at reduced resolution (4:2:0), so saturated
+    # colour edges (header bands, red ink) carry large chroma error on every genuine
+    # scan; splices show up in luma, where the full-resolution signal lives.
     gray = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY)
-    del orig_rgb
+    diff = cv2.absdiff(gray, cv2.cvtColor(res_rgb, cv2.COLOR_RGB2GRAY))   # H x W uint8
+    del res_rgb, orig_rgb
 
     # ---------------- Heatmap rendering ----------------
     max_diff = float(diff.max()) if diff.size else 0.0
@@ -177,6 +199,9 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
     global_mean_error = float(diff.mean()) if diff.size else 0.0
     baseline = 0.0
     largest_cluster = 0
+    peak_ratio = 0.0
+    median_block_error = 0.0
+    kept_largest = 0
 
     if bh >= 4 and bw >= 4:
         hc, wc = bh * ELA_BLOCK, bw * ELA_BLOCK
@@ -220,6 +245,7 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
             cluster_energy = float(e_blocks[members].mean()) if count else 0.0
             if count >= ELA_MIN_CLUSTER_BLOCKS:
                 kept[members] = 1
+                kept_largest = max(kept_largest, count)
                 x, y, bwid, bhei = stats[lab, :4]
                 regions.append({
                     "x": int(x * ELA_BLOCK), "y": int(y * ELA_BLOCK),
@@ -227,6 +253,17 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
                     "blocks": count, "mean_error": round(cluster_energy, 3),
                 })
         anomaly_percent = 100.0 * float(kept.sum()) / float(max(int(textured.sum()), 1))
+
+        # Transparency figure: hottest 32x32 block vs the median 32x32 block (textured blocks only)
+        b32h, b32w = h // 32, w // 32
+        if b32h >= 2 and b32w >= 2:
+            e32 = cv2.resize(diff[:b32h * 32, :b32w * 32].astype(np.float32), (b32w, b32h), interpolation=cv2.INTER_AREA)
+            g32 = cv2.resize(grad[:b32h * 32, :b32w * 32].astype(np.float32), (b32w, b32h), interpolation=cv2.INTER_AREA) * 2.0
+            t32 = g32 > 4.0
+            vals32 = e32[t32] if int(t32.sum()) >= 8 else e32.ravel()
+            med32 = float(np.median(vals32))
+            peak_ratio = float(vals32.max()) / max(med32, 0.05)
+            median_block_error = med32
         tampered = bool(regions) and anomaly_percent >= ELA_TAMPER_PERCENT
 
         # Outline suspicious regions on the heatmap
@@ -253,6 +290,9 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
         "integrity_score": round(integrity, 2),
         "suspicious_regions": regions[:12],
         "largest_cluster_blocks": int(largest_cluster),
+        "largest_flagged_cluster_blocks": int(kept_largest),
+        "peak_median_ratio": round(peak_ratio, 2),
+        "median_block_error_32px": round(median_block_error, 4),
         "global_mean_error": round(global_mean_error, 4),
         "max_error": round(max_diff, 2),
         "baseline_error": round(baseline, 5),
@@ -306,6 +346,98 @@ def _preprocess_for_ocr(bgr: np.ndarray, target_width: int = 1800) -> np.ndarray
     return th
 
 
+def _mrz_check_total(l1: str) -> int:
+    return 3 if l1.startswith("V") else 4
+
+
+def _mrz_check_score(l1: str, l2: str) -> int:
+    """Number of ICAO check digits in a candidate read that verify (TD3: 4 incl. composite; MRV-A: 3)."""
+    if len(l2) < 44:
+        return 0
+    score = sum(icao_check_digit(l2[a:b]) == l2[b] for a, b in ((0, 9), (13, 19), (21, 27)))
+    if not l1.startswith("V"):
+        score += icao_check_digit(l2[0:10] + l2[13:20] + l2[21:43]) == l2[43]
+    return int(score)
+
+
+def _mrz_band_variants(bgr: np.ndarray) -> List[np.ndarray]:
+    """Alternative binarisations of the MRZ strip (bottom of a TD3 / MRV-A page)."""
+    h, w = bgr.shape[:2]
+    strip = cv2.cvtColor(bgr[int(h * 0.76):, :], cv2.COLOR_BGR2GRAY)
+    scale = float(np.clip(2400.0 / max(w, 1), 1.0, 3.0))
+    big = cv2.resize(strip, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    out = []
+    g = cv2.GaussianBlur(big, (3, 3), 0)
+    _, a = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    out.append(a)
+    m = cv2.medianBlur(big, 5)
+    b = cv2.adaptiveThreshold(m, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 41, 15)
+    out.append(b)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(big)
+    _, c = cv2.threshold(cv2.GaussianBlur(clahe, (5, 5), 0), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    out.append(cv2.morphologyEx(c, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8)))
+    return [v if v.mean() >= 127 else cv2.bitwise_not(v) for v in out]
+
+
+def _mrz_cell_line2(binary: np.ndarray, line_read: str) -> Optional[str]:
+    """
+    Re-read MRZ line 2 one character cell at a time. MRZ fonts are monospaced (44 cells per line),
+    so the line can be cut at a fixed pitch and each glyph classified on its own; this avoids the
+    LSTM occasionally dropping or merging a glyph inside long runs such as '097<<<'. Cells the
+    single-glyph pass cannot read keep the character from the whole-line read.
+    """
+    ink = (binary < 128).astype(np.uint8)
+    rows = ink.sum(axis=1)
+    on = rows > max(3, int(0.004 * binary.shape[1]))
+    runs, start = [], None
+    for i, v in enumerate(on):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start > 12:
+                runs.append((start, i))
+            start = None
+    if start is not None and len(on) - start > 12:
+        runs.append((start, len(on)))
+    if not runs:
+        return None
+    y0, y1 = runs[-1]
+    cols = np.where(ink[y0:y1].sum(axis=0) > 0)[0]
+    if cols.size < 50:
+        return None
+    x0, x1 = int(cols[0]), int(cols[-1])
+    pitch = (x1 - x0) / 43.8
+    pad = int(0.3 * (y1 - y0))
+    cfg = "--oem 1 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
+    band = binary[max(0, y0 - pad):y1 + pad]
+    # Re-typeset the 44 cells with a wide gap between glyphs, in groups of 11, and read each group
+    # in one call: isolated glyphs cannot be merged or dropped, and it costs only 4 OCR calls.
+    out = ""
+    gap = np.full((band.shape[0], int(pitch * 0.9)), 255, np.uint8)
+    for g in range(4):
+        cells = []
+        for i in range(11 * g, 11 * g + 11):
+            a = int(max(0, x0 + (i - 0.1) * pitch))
+            b = int(min(binary.shape[1], x0 + (i + 0.95) * pitch))
+            cells += [band[:, a:b], gap]
+        strip = cv2.copyMakeBorder(np.hstack(cells), 20, 20, 30, 30, cv2.BORDER_CONSTANT, value=255)
+        try:
+            t = _clean_mrz_line(pytesseract.image_to_string(strip, config=cfg))
+        except Exception:  # noqa: BLE001
+            return None
+        if len(t) != 11:
+            t = (line_read[11 * g:11 * g + 11] if len(line_read) >= 11 * g + 11 else _fit_length(t, 11))
+        out += t
+    # Letter fields (nationality, sex) carry no check digit: keep the whole-line read for those.
+    if len(line_read) == 44 and len(out) == 44:
+        out = list(out)
+        for i in (10, 11, 12, 20):
+            if line_read[i].isalpha() or line_read[i] == "<":
+                out[i] = line_read[i]
+        out = "".join(out)
+    return _repair_td3_line2(out)
+
+
 def _clean_mrz_line(line: str) -> str:
     s = line.upper().replace(" ", "").replace("«", "<").replace("‹", "<")
     s = s.replace("{", "<").replace("(", "<").replace("[", "<")
@@ -354,18 +486,24 @@ def _find_td3_lines(text: str) -> Optional[Tuple[str, str]]:
     cand = [l for l in raw if len(l) >= 30]
     for i in range(len(cand) - 1):
         l1, l2 = cand[i], cand[i + 1]
-        if l1.startswith("P") and ("<<" in l1) and sum(c.isdigit() for c in l2) >= 12:
-            l1 = l1 if l1[1:2] in ("<",) or l1[1:2].isalpha() else "P<" + l1[2:]
-            return _fit_length(l1), _repair_td3_line2(_fit_length(l2))
+        if l1[:1] in ("P", "V") and ("<<" in l1) and sum(c.isdigit() for c in l2) >= 12:
+            l1 = l1 if l1[1:2] in ("<",) or l1[1:2].isalpha() else l1[0] + "<" + l1[2:]
+            return _repair_mrz_line1(_fit_length(l1)), _repair_td3_line2(_fit_length(l2))
     # Looser: any line pair whose second line looks like a TD3 data line
     for i in range(len(cand) - 1):
         l2 = cand[i + 1]
         if re.match(r"^[A-Z0-9<]{9}[0-9][A-Z<]{3}[0-9]{6}", l2):
             l1 = cand[i]
-            if not l1.startswith("P"):
+            if l1[:1] not in ("P", "V"):
                 l1 = "P" + l1[1:]
-            return _fit_length(l1), _repair_td3_line2(_fit_length(l2))
+            return _repair_mrz_line1(_fit_length(l1)), _repair_td3_line2(_fit_length(l2))
     return None
+
+
+def _repair_mrz_line1(line1: str) -> str:
+    """Line 1 of TD3 / MRV-A holds only letters and fillers after the type: map OCR digit slips back."""
+    head, rest = line1[:2], line1[2:]
+    return head + "".join(_ALPHA_FIX.get(c, c) if c.isdigit() else c for c in rest)
 
 
 def _yymmdd_to_date(s: str, kind: str) -> Optional[date]:
@@ -531,6 +669,31 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
         out["ocr_error"] = f"OCR failure: {exc}"
 
     lines = _find_td3_lines(text)
+    # Multi-pass reading: a scanned page can make Tesseract drop or misread a glyph. Real MRZ
+    # readers re-read with different image processing and keep the read whose ICAO check digits
+    # agree best. A forged digit still fails in every pass, because the printed digit is wrong.
+    if out["ocr_ok"] and (lines is None or _mrz_check_score(*lines) < _mrz_check_total(lines[0])):
+        best_score = _mrz_check_score(*lines) if lines else -1
+        for variant in _mrz_band_variants(bgr):
+            try:
+                t2 = pytesseract.image_to_string(variant, config=TESSERACT_MRZ_CONFIG)
+            except Exception:  # noqa: BLE001
+                continue
+            cand = _find_td3_lines(t2)
+            if cand is None:
+                continue
+            sc = _mrz_check_score(*cand)
+            if sc > best_score:
+                lines, text, best_score = cand, t2, sc
+            if sc >= _mrz_check_total(cand[0]):
+                break
+        if lines is not None and best_score < _mrz_check_total(lines[0]):
+            for variant in _mrz_band_variants(bgr)[:2]:
+                l2c = _mrz_cell_line2(variant, lines[1])
+                if l2c and _mrz_check_score(lines[0], l2c) > best_score:
+                    lines, best_score = (lines[0], l2c), _mrz_check_score(lines[0], l2c)
+                if best_score >= _mrz_check_total(lines[0]):
+                    break
     full_text = ""
     if lines is None:
         # Pass 2: whole document (also feeds the non-MRZ regex parser)
@@ -546,9 +709,12 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
 
     if lines is not None:
         l1, l2 = lines
-        out.update({"mrz_found": True, "mrz_type": "TD3", "mrz_lines": [l1, l2], "parser": "ICAO-9303-TD3"})
+        is_visa = l1.startswith("V")          # MRV-A visa: same 2x44 layout, no personal-number / composite digit
+        out.update({"mrz_found": True, "mrz_type": "MRV-A" if is_visa else "TD3", "mrz_lines": [l1, l2],
+                    "parser": "ICAO-9303-MRV-A" if is_visa else "ICAO-9303-TD3"})
         try:
-            checker = TD3CodeChecker(f"{l1}\n{l2}", check_expiry=False)
+            checker_cls = MRVACodeChecker if is_visa else TD3CodeChecker
+            checker = checker_cls(f"{l1}\n{l2}", check_expiry=False)
             valid = bool(checker)
             fields = checker.fields()
             errors = list(checker.report.errors)
@@ -565,10 +731,11 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
             "document_number": {"field": doc_f, "found": doc_cd, "expected": icao_check_digit(doc_f)},
             "date_of_birth": {"field": dob_f, "found": dob_cd, "expected": icao_check_digit(dob_f)},
             "expiry_date": {"field": exp_f, "found": exp_cd, "expected": icao_check_digit(exp_f)},
-            "optional_data": {"field": opt_f, "found": opt_cd,
-                              "expected": "<" if opt_f.strip("<") == "" and opt_cd == "<" else icao_check_digit(opt_f)},
-            "composite": {"field": comp_src, "found": l2[43], "expected": icao_check_digit(comp_src)},
         }
+        if not is_visa:
+            details["optional_data"] = {"field": opt_f, "found": opt_cd,
+                                        "expected": "<" if opt_f.strip("<") == "" and opt_cd == "<" else icao_check_digit(opt_f)}
+            details["composite"] = {"field": comp_src, "found": l2[43], "expected": icao_check_digit(comp_src)}
         for k, v in details.items():
             if k == "optional_data" and v["found"] in ("<", "0") and v["field"].strip("<") == "":
                 v["valid"] = True
@@ -803,12 +970,39 @@ def cosine_similarity(a: List[float] | np.ndarray, b: List[float] | np.ndarray) 
     return float(np.dot(va, vb) / (na * nb))
 
 
+def _sface_embed(bgr: np.ndarray, is_document: bool) -> Optional[Dict[str, Any]]:
+    """YuNet detection (+5 landmarks) -> SFace alignment -> 128-D L2-normalised embedding."""
+    if _YUNET is None or _SFACE is None:
+        return None
+    H, W = bgr.shape[:2]
+    scale = min(1.0, 1280.0 / max(H, W))
+    img = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else bgr
+    h, w = img.shape[:2]
+    _YUNET.setInputSize((w, h))
+    _, faces = _YUNET.detect(img)
+    if faces is None or len(faces) == 0:
+        return None
+    # The document portrait (or the selfie face) is the largest face; ghost images are smaller.
+    face = max(faces, key=lambda f: float(f[2] * f[3]))
+    aligned = _SFACE.alignCrop(img, face)
+    emb = _SFACE.feature(aligned).astype(np.float32).ravel()
+    n = float(np.linalg.norm(emb))
+    emb = emb / n if n > 1e-9 else emb
+    box = [int(v / scale) for v in face[:4]]
+    return {"signature": emb, "box": box, "method": "yunet+sface", "eye_aligned": True,
+            "detected": True, "detector_score": round(float(face[14]), 3)}
+
+
 def extract_face_signature(image_path: str, is_document: bool) -> Dict[str, Any]:
     bgr = _load_bgr(image_path)
     max_side = 1400
     if max(bgr.shape[:2]) > max_side:
         s = max_side / float(max(bgr.shape[:2]))
         bgr = cv2.resize(bgr, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    dnn = _sface_embed(bgr, is_document)
+    if dnn is not None:
+        dnn["engine"] = "sface"
+        return dnn
     box, method = _detect_face_box(bgr, is_document)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     face, aligned = _align_face(gray, box)
@@ -822,25 +1016,48 @@ def extract_face_signature(image_path: str, is_document: bool) -> Dict[str, Any]
         "method": method,
         "eye_aligned": aligned,
         "detected": method.startswith("haar"),
+        "engine": "lbp",
     }
 
 
 def verify_biometric_face(doc_image_path: str, selfie_image_path: str) -> Dict[str, Any]:
-    """Compare the document portrait against the live selfie."""
+    """Compare the document portrait against the live selfie (cosine similarity of embeddings)."""
     doc = extract_face_signature(doc_image_path, is_document=True)
     live = extract_face_signature(selfie_image_path, is_document=False)
-    # Compare like with like: box-vs-box always, eye-aligned-vs-eye-aligned when both exist.
+
+    if doc["engine"] != live["engine"]:
+        # One side had no detectable face for the DNN: compare both with the fallback descriptor.
+        def _lbp(path: str, is_doc: bool) -> Dict[str, Any]:
+            bgr = _load_bgr(path)
+            box, method = _detect_face_box(bgr, is_doc)
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            face, aligned = _align_face(gray, box)
+            return {"signature": _face_signature(_box_face(gray, box)),
+                    "signature_aligned": _face_signature(face) if aligned else None,
+                    "box": [int(v) for v in box], "method": method, "eye_aligned": aligned,
+                    "detected": method.startswith("haar"), "engine": "lbp"}
+        doc = doc if doc["engine"] == "lbp" else _lbp(doc_image_path, True)
+        live = live if live["engine"] == "lbp" else _lbp(selfie_image_path, False)
+
+    engine = doc["engine"]
     sim = cosine_similarity(doc["signature"], live["signature"])
-    mode = "face-box"
-    if doc["signature_aligned"] is not None and live["signature_aligned"] is not None:
+    mode = "sface-embedding" if engine == "sface" else "face-box"
+    if engine == "lbp" and doc.get("signature_aligned") is not None and live.get("signature_aligned") is not None:
         sim_aligned = cosine_similarity(doc["signature_aligned"], live["signature_aligned"])
         if sim_aligned > sim:
             sim, mode = sim_aligned, "eye-aligned"
-    confidence = float(np.clip((sim - 0.50) / (1.0 - 0.50), 0.0, 1.0) * 100.0)
-    matched = sim >= FACE_MATCH_THRESHOLD
+
+    if engine == "sface":
+        match_t, review_t = SFACE_MATCH_THRESHOLD, SFACE_REVIEW_THRESHOLD
+        model = "OpenCV DNN: YuNet detector + SFace 128-D embedding (ONNX)"
+    else:
+        match_t, review_t = FACE_MATCH_THRESHOLD, FACE_REVIEW_THRESHOLD
+        model = "Haar cascade + LBP/structure descriptor (fallback)"
+    confidence = float(np.clip((sim - review_t) / max(1.0 - review_t, 1e-6), 0.0, 1.0) * 100.0)
+    matched = sim >= match_t
     if matched:
         status = "MATCH"
-    elif sim >= FACE_REVIEW_THRESHOLD:
+    elif sim >= review_t:
         status = "INCONCLUSIVE"
     else:
         status = "MISMATCH"
@@ -849,8 +1066,11 @@ def verify_biometric_face(doc_image_path: str, selfie_image_path: str) -> Dict[s
         "status": status,
         "similarity": round(sim, 4),
         "confidence": round(confidence, 2),
-        "threshold": FACE_MATCH_THRESHOLD,
+        "threshold": match_t,
+        "review_threshold": review_t,
         "comparison_mode": mode,
+        "engine": engine,
+        "model": model,
         "face_signature": [round(float(v), 6) for v in live["signature"]],
         "document_face_signature": [round(float(v), 6) for v in doc["signature"]],
         "document_face": {"box": doc["box"], "method": doc["method"], "eye_aligned": doc["eye_aligned"],
@@ -886,7 +1106,8 @@ def compute_risk_verdict(
       CLEAR  : score >= 75 and no CRITICAL flags
       FLAG   : score 45-74 (and no CRITICAL flags)
       REJECT : score < 45, or any blacklist / forgery / biometric-mismatch /
-               multiple-identity / expired-document alert (CRITICAL).
+               multiple-identity / expired-document alert, or a large localized
+               ELA splice (CRITICAL).
                An expired travel document cannot cross a checkpoint.
     """
     flags: List[Dict[str, Any]] = []
@@ -894,7 +1115,8 @@ def compute_risk_verdict(
 
     # ---- Layer 1: ELA ----
     if ela.get("tampered"):
-        flags.append(_flag("ELA_TAMPERING", "HIGH", "ELA TAMPERING DETECTED",
+        strong = int(ela.get("largest_flagged_cluster_blocks", 0)) >= ELA_CRITICAL_CLUSTER_BLOCKS
+        flags.append(_flag("ELA_TAMPERING", "CRITICAL" if strong else "HIGH", "ELA TAMPERING DETECTED",
                            f"{len(ela.get('suspicious_regions', []))} spliced region(s) with inconsistent JPEG "
                            f"compression ({ela.get('anomaly_percent', 0):.2f}% of textured area).", 30, "ELA"))
     elif ela.get("anomaly_percent", 0) > 0.2:

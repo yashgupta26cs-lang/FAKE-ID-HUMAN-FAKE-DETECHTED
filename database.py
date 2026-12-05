@@ -13,6 +13,7 @@ All watchlist records below are FICTIONAL demo data.
 from __future__ import annotations
 
 import json
+from difflib import SequenceMatcher
 import os
 import sqlite3
 import threading
@@ -135,6 +136,10 @@ def get_blacklist() -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def _letters(name: str) -> str:
+    return "".join(ch for ch in name.upper() if ch.isalpha())
+
+
 def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
     if na < 1e-9 or nb < 1e-9 or a.shape != b.shape:
@@ -147,6 +152,8 @@ def check_multiple_identities(
     face_signature: Optional[Sequence[float]],
     threshold: float = 0.82,
     max_records: int = 5000,
+    holder_name: Optional[str] = None,
+    dob: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Detect the same face presented under a DIFFERENT document number.
@@ -163,7 +170,7 @@ def check_multiple_identities(
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT scan_id, doc_number, holder_name, nationality, verdict,
+            SELECT scan_id, doc_number, holder_name, nationality, dob, verdict,
                    face_signature_json, timestamp
             FROM scan_history
             WHERE face_signature_json IS NOT NULL AND face_signature_json != ''
@@ -178,6 +185,13 @@ def check_multiple_identities(
         other_doc = _normalise_doc_number(r["doc_number"])
         if not other_doc or other_doc == current_doc:
             continue
+        # Same face under another document is only an alias when the biographic identity
+        # differs too (a person's passport and visa share name + DOB but not the number).
+        if dob and r["dob"] and holder_name and r["holder_name"]:
+            same_dob = r["dob"] == dob
+            same_name = SequenceMatcher(None, _letters(holder_name), _letters(r["holder_name"])).ratio() >= 0.85
+            if same_dob and same_name:
+                continue
         try:
             sig = np.asarray(json.loads(r["face_signature_json"]), dtype=np.float32)
         except (ValueError, TypeError):
@@ -189,6 +203,7 @@ def check_multiple_identities(
                 "doc_number": other_doc,
                 "holder_name": r["holder_name"],
                 "nationality": r["nationality"],
+                "dob": r["dob"],
                 "previous_verdict": r["verdict"],
                 "similarity": round(sim, 4),
                 "timestamp": r["timestamp"],

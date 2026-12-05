@@ -28,8 +28,8 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY . .
 
 # Build the specimen test documents into the image (served at /samples).
-# The portraits are downloaded from randomuser.me; if that download fails the
-# build still succeeds and app.py retries the generation in the background at startup.
+# Generation is offline (synthetic portraits in ./portraits); if it fails the build
+# still succeeds and app.py retries the generation in the background at startup.
 RUN mkdir -p uploads static sample_docs \
     && (python generate_samples.py \
         || echo "WARNING: sample generation failed during build; app.py will retry at startup")

@@ -16,12 +16,14 @@ GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries
 GET    /api/health     liveness probe
-GET    /api/samples    the five test cases for the UI's "Load Test Sample" menu
+GET    /api/samples    the ten test cases (4 genuine, 6 threats) for the "Load Test Sample" menu
 GET    /samples/...    specimen test documents (generated at build, or on startup if missing)
 """
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import io
 import os
 import threading
@@ -46,24 +48,42 @@ UPLOAD_DIR = os.environ.get("VERIBORDER_UPLOADS", os.path.join(BASE_DIR, "upload
 SAMPLES_DIR = os.path.join(BASE_DIR, "sample_docs")
 MAX_UPLOAD_BYTES = int(os.environ.get("VERIBORDER_MAX_UPLOAD_MB", "12")) * 1024 * 1024
 MAX_STORED_UPLOADS = int(os.environ.get("VERIBORDER_MAX_STORED_UPLOADS", "300"))
-DUPLICATE_FACE_THRESHOLD = float(os.environ.get("VERIBORDER_DUPLICATE_THRESHOLD", "0.82"))
+DUPLICATE_FACE_THRESHOLD = float(os.environ.get("VERIBORDER_DUPLICATE_THRESHOLD", "0.82"))          # LBP fallback
+DUPLICATE_FACE_THRESHOLD_SFACE = float(os.environ.get("VERIBORDER_DUPLICATE_THRESHOLD_SFACE", "0.60"))
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "TIFF", "MPO"}
 FORMAT_EXT = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif"}
 
 # The five "Load Test Sample" cases offered by the web UI
-SAMPLE_CASES = (
-    {"id": "valid", "label": "Valid Passport", "expected": "REAL",
-     "document": "01_valid_passport.jpg", "selfie": "01_matching_selfie.jpg"},
-    {"id": "tampered", "label": "Tampered DOB", "expected": "FAKE",
-     "document": "02_tampered_dob_passport.jpg", "selfie": "01_matching_selfie.jpg"},
-    {"id": "blacklisted", "label": "Blacklisted ID", "expected": "FAKE",
-     "document": "03_blacklisted_passport.jpg", "selfie": "03_matching_selfie.jpg"},
-    {"id": "expired", "label": "Expired Document", "expected": "FAKE",
-     "document": "04_expired_passport.jpg", "selfie": "04_matching_selfie.jpg"},
-    {"id": "impersonator", "label": "Impersonator Face", "expected": "FAKE",
-     "document": "01_valid_passport.jpg", "selfie": "05_impersonator_selfie.jpg"},
-)
+def _load_sample_cases() -> tuple:
+    """Menu entries come from the generator's case list. They only tell the UI which two
+    files to upload and what outcome to expect; the server never reads them when it scores
+    an upload (verdicts come from the four layers alone)."""
+    import generate_samples
+
+    out = []
+    for doc, selfie, expected, group, label, how in generate_samples.CASES:
+        out.append({"id": doc.split(".")[0], "label": label, "expected": expected, "group": group,
+                    "how": how, "document": doc, "selfie": selfie})
+    return tuple(out)
+
+
+SAMPLE_CASES = _load_sample_cases()
 REQUIRED_SAMPLES = tuple(sorted({c["document"] for c in SAMPLE_CASES} | {c["selfie"] for c in SAMPLE_CASES}))
+
+try:  # return freed image buffers to the OS after each scan (glibc); keeps RSS low on 512 MB hosts
+    _LIBC = ctypes.CDLL("libc.so.6")
+except OSError:  # non-glibc platforms (macOS, Windows, musl)
+    _LIBC = None
+
+
+def _release_memory() -> None:
+    gc.collect()
+    if _LIBC is not None:
+        try:
+            _LIBC.malloc_trim(0)
+        except Exception:  # noqa: BLE001
+            pass
+
 
 os.makedirs(STATIC_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -80,9 +100,9 @@ def _samples_present() -> bool:
 def ensure_sample_docs() -> None:
     """
     Create sample_docs/ with generate_samples.py when it is missing or incomplete.
-    The Docker build normally does this already; this is the fallback for a build
-    that could not download the portrait photos. Runs in a background thread so
-    the server binds its port immediately even if the download is slow.
+    The Docker build normally does this already (generation is offline and uses the
+    synthetic portraits in ./portraits). Runs in a background thread so the server
+    binds its port immediately.
     """
     with _samples_lock:
         if _samples_present():
@@ -278,9 +298,11 @@ def screen(
     # Database intelligence
     t = time.perf_counter()
     doc_number = mrz.get("doc_number")
+    dup_threshold = DUPLICATE_FACE_THRESHOLD_SFACE if bio.get("engine") == "sface" else DUPLICATE_FACE_THRESHOLD
     blacklist_hit = database.check_blacklist(doc_number) if doc_number else None
     duplicates = database.check_multiple_identities(
-        doc_number, bio.get("face_signature") or None, threshold=DUPLICATE_FACE_THRESHOLD
+        doc_number, bio.get("face_signature") or None, threshold=dup_threshold,
+        holder_name=mrz.get("full_name"), dob=mrz.get("dob"),
     ) if doc_number else []
     timings["database_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
@@ -305,6 +327,7 @@ def screen(
         timestamp=timestamp,
     )
     _prune_uploads()
+    _release_memory()
 
     processing_ms = round((time.perf_counter() - t0) * 1000, 1)
     ela_public = {k: v for k, v in ela.items() if k != "heatmap_path"}
@@ -312,6 +335,41 @@ def screen(
     mrz_public = {k: v for k, v in mrz.items() if k != "raw_text"}
     mrz_public["raw_ocr_excerpt"] = (mrz.get("raw_text") or "")[:400]
     bio_public = {k: v for k, v in bio.items() if k not in ("document_face_signature",)}
+
+    # Live engine transparency: the raw figures every verdict was computed from
+    details = mrz.get("checksum_details") or {}
+    if "composite" in details:
+        mrz_line = f"MRZ Composite Check: {'PASS' if details['composite'].get('valid') else 'FAIL'}"
+    elif details:
+        mrz_line = f"MRZ Check Digits ({mrz.get('mrz_type')}): {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
+    else:
+        mrz_line = "MRZ: NOT FOUND"
+    engine = {
+        "mrz": {
+            "type": mrz.get("mrz_type"),
+            "checksum_valid": mrz.get("checksum_valid"),
+            "checks": {k: bool(v.get("valid")) for k, v in details.items()},
+            "summary": mrz_line,
+        },
+        "ela": {
+            "peak_median_ratio": ela.get("peak_median_ratio"),
+            "median_block_error_32px": ela.get("median_block_error_32px"),
+            "largest_cluster_blocks": ela.get("largest_flagged_cluster_blocks"),
+            "summary": f"ELA Peak/Median Ratio: {float(ela.get('peak_median_ratio') or 0):.2f}x",
+        },
+        "biometric": {
+            "engine": bio.get("engine"),
+            "cosine_similarity": bio.get("similarity"),
+            "threshold": bio.get("threshold"),
+            "summary": f"Biometric Cosine Sim: {float(bio.get('similarity') or 0):.2f}",
+        },
+        "watchlist": {
+            "hits": 1 if blacklist_hit else 0,
+            "duplicate_identity_hits": len(duplicates),
+            "summary": f"Watchlist Query: {1 if blacklist_hit else 0} hit{'' if blacklist_hit else 's'}"
+                       f" · Identity Query: {len(duplicates)} hit{'' if len(duplicates) == 1 else 's'}",
+        },
+    }
 
     payload = {
         "scan_id": scan_id,
@@ -337,13 +395,14 @@ def screen(
             "biometric": bio_public,
             "watchlist": {"hit": blacklist_hit is not None, "record": blacklist_hit},
             "multiple_identity": {"hit": bool(duplicates), "matches": duplicates,
-                                  "threshold": DUPLICATE_FACE_THRESHOLD},
+                                  "threshold": dup_threshold},
         },
         "media": {
             "document_url": _public_url(doc_path),
             "selfie_url": _public_url(selfie_path),
             "ela_heatmap_url": ela_public["heatmap_url"],
         },
+        "engine": engine,
         "timings": timings,
         "processing_time_ms": processing_ms,
         "disclaimer": "Synthetic demo. MRZ check digits prove internal consistency only; "

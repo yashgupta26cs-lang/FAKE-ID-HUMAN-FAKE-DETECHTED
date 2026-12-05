@@ -377,9 +377,21 @@
   function populateSamples(cases) {
     state.samples = cases;
     while (sampleSelect.options.length > 1) sampleSelect.remove(1);
-    for (const c of cases) {
-      const outcome = c.expected === "REAL" ? "Real" : "Fake";
-      sampleSelect.append(el("option", { value: c.id, text: `${c.label} (${outcome})` }));
+    sampleSelect.querySelectorAll("optgroup").forEach((g) => g.remove());
+    const groups = [
+      ["genuine", "Genuine Documents"],
+      ["threat", "Threat & Forgery Cases"],
+    ];
+    for (const [key, title] of groups) {
+      const members = cases.filter((c) => (c.group || (c.expected === "REAL" ? "genuine" : "threat")) === key);
+      if (!members.length) continue;
+      const og = el("optgroup", { label: `${title} (${members.length})` });
+      for (const c of members) {
+        const num = String(c.id || "").slice(0, 2);
+        const outcome = c.expected === "REAL" ? "expect REAL" : "expect FAKE";
+        og.append(el("option", { value: c.id, text: `${/^\d\d$/.test(num) ? num + " · " : ""}${c.label} (${outcome})` }));
+      }
+      sampleSelect.append(og);
     }
   }
 
@@ -549,7 +561,7 @@
     const bio = layers.biometric || {};
     const ela = layers.ela || {};
     const doc = data.document || {};
-    const need = pct(bio.threshold || 0.86);
+    const need = pct(bio.threshold || 0.5);
 
     switch (flag.code) {
       case "MRZ_CHECKSUM_FAILURE": {
@@ -591,8 +603,9 @@
       case "SELFIE_FACE_FALLBACK":
         return "No face was clearly detected in the live photo. Face the camera in good light.";
       case "MULTIPLE_IDENTITIES": {
-        const m = ((layers.multiple_identity && layers.multiple_identity.matches) || [])[0] || {};
-        return `This face was already verified with a different document number${m.doc_number ? ` (${m.doc_number})` : ""}. One person should not hold two identities.`;
+        const nums = ((layers.multiple_identity && layers.multiple_identity.matches) || []).map((m) => m.doc_number).filter(Boolean);
+        const list = nums.length ? ` (${joinWords(nums.slice(0, 3))})` : "";
+        return `This face was already verified under ${nums.length > 1 ? "other document numbers" : "a different document number"}${list}. One person should not hold two identities.`;
       }
       case "BIOMETRIC_ERROR":
         return "The face comparison could not be completed.";
@@ -704,6 +717,26 @@
     const media = data.media || {};
     const sections = [];
 
+    // 0. Live engine transparency: the raw figures the verdict came from
+    const eng = data.engine || {};
+    const line = el("pre", { class: "engine-line", "aria-label": "Live engine transparency" });
+    const addPart = (text) => {
+      const m = /^(.*?:\s*)(.*)$/.exec(text || "");
+      if (line.childNodes.length) line.append(document.createTextNode("\n"));
+      if (!m) { line.append(document.createTextNode(text || "")); return; }
+      const val = m[2];
+      const cls = /\bFAIL\b|NOT FOUND/.test(val) ? "is-fail" : /\bPASS\b/.test(val) ? "is-pass" : "";
+      line.append(el("span", { class: "is-key", text: m[1] }), el("span", { class: cls, text: val }));
+    };
+    if (eng.mrz) addPart(eng.mrz.summary);
+    if (eng.ela) addPart(`${eng.ela.summary} (largest edited cluster: ${Number(eng.ela.largest_cluster_blocks || 0)} blocks)`);
+    if (eng.biometric) addPart(`${eng.biometric.summary} (threshold ${Number(eng.biometric.threshold || 0).toFixed(2)}, ${eng.biometric.engine || "—"})`);
+    if (eng.watchlist) addPart(eng.watchlist.summary);
+    if (line.childNodes.length) {
+      sections.push(techSection("Live engine transparency", line,
+        el("p", { class: "tech-note", text: "Computed live for this upload: ICAO 9303 check digits, 32×32 JPEG error energy vs the page median, face-embedding cosine similarity, and SQLite watchlist and identity queries." })));
+    }
+
     // 1. Extracted data
     let checkDigits;
     if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found", "review");
@@ -757,7 +790,7 @@
 
     // 3. Face match
     const sim = pct(bio.similarity);
-    const need = pct(bio.threshold || 0.86);
+    const need = pct(bio.threshold || 0.5);
     const faceKind = bio.status === "MATCH" ? "real" : bio.status === "INCONCLUSIVE" ? "review" : "fake";
     const faceLabel = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
     const selfie = safeMediaUrl(media.selfie_url);
@@ -777,7 +810,9 @@
       el("div", { style: "margin-top:14px" }, kvList([
         ["Document portrait", df.detected ? `Face detected${df.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
         ["Live photo", sf.detected ? `Face detected${sf.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
-        ["Method", "Haar cascade face detection + LBP texture and structure descriptor, cosine similarity"],
+        ["Method", bio.engine === "sface"
+          ? "YuNet face detector + SFace 128-D face embedding (OpenCV DNN), cosine similarity"
+          : "Haar cascade face detection + LBP texture and structure descriptor, cosine similarity"],
       ])),
     ));
 
