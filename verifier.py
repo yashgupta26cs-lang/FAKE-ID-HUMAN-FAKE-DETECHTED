@@ -739,6 +739,195 @@ def _regex_fallback_parse(text: str) -> Dict[str, Any]:
     return result
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], start=1)}
+
+# Printed labels of an ICAO MRV-A visa sticker (the value is printed directly under its label)
+_VISA_LABELS = {
+    "valid_from": ["FROM"],
+    "valid_until": ["UNTIL"],
+    "visa_type": ["TYPE", "OF", "VISA"],
+    "stay_duration": ["DURATION", "OF", "STAY"],
+    "entries": ["OF", "ENTRIES"],
+    "visa_number": ["VISA", "NO."],
+}
+
+
+def _parse_printed_date(text: str) -> Optional[date]:
+    m = re.search(r"(\d{1,2})\s*([A-Z]{3})\s*(\d{4})", text.upper().replace("0CT", "OCT"))
+    if not m or m.group(2) not in _MONTHS:
+        return None
+    try:
+        return date(int(m.group(3)), _MONTHS[m.group(2)], int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def extract_visa_fields(bgr: np.ndarray, mrz: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Read the printed visa fields (type, entries, duration of stay, validity window) by
+    locating each printed label with Tesseract word boxes and reading the words printed
+    directly beneath it. The visa number and "valid until" date are cross-checked against
+    the MRZ, which carries check digits for both.
+    """
+    h, w = bgr.shape[:2]
+    scale = 1800.0 / w
+    img = cv2.resize(bgr, (1800, int(h * scale)), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+    gray = cv2.cvtColor(img[: int(img.shape[0] * 0.78)], cv2.COLOR_BGR2GRAY)
+    data = pytesseract.image_to_data(gray, config="--oem 1 --psm 11", output_type=pytesseract.Output.DICT)
+    words = [{"t": t.strip(), "u": t.strip().upper(), "x": data["left"][i], "y": data["top"][i],
+              "w": data["width"][i], "h": data["height"][i]}
+             for i, t in enumerate(data["text"]) if t and t.strip()]
+
+    def find_label(seq: List[str]) -> Optional[Dict[str, int]]:
+        for i, wd in enumerate(words):
+            if wd["u"] != seq[0]:
+                continue
+            run = [wd]
+            for nxt in seq[1:]:
+                cand = [v for v in words if v["u"] == nxt and abs(v["y"] - wd["y"]) < 12 and 0 < v["x"] - run[-1]["x"] < 260]
+                if not cand:
+                    break
+                run.append(min(cand, key=lambda v: v["x"]))
+            if len(run) == len(seq):
+                return {"x": run[0]["x"], "y": run[0]["y"], "h": max(v["h"] for v in run)}
+        return None
+
+    def value_under(label: Dict[str, int]) -> str:
+        lo, hi = label["y"] + label["h"] * 0.9, label["y"] + label["h"] * 5.0
+        row = [v for v in words if lo < v["y"] < hi and label["x"] - 60 <= v["x"] < label["x"] + 320]
+        if not row:
+            return ""
+        top = min(v["y"] for v in row)
+        return " ".join(v["t"] for v in sorted((v for v in row if v["y"] - top < 14), key=lambda v: v["x"]))
+
+    raw: Dict[str, str] = {}
+    for key, seq in _VISA_LABELS.items():
+        lab = find_label(seq)
+        raw[key] = value_under(lab) if lab else ""
+
+    vtype = re.sub(r"[^A-Z]", "", raw["visa_type"].upper())[:1] or None
+    entries_raw = raw["entries"].upper()
+    if "MULT" in entries_raw:
+        entries = "Multiple"
+    else:
+        m = re.search(r"\d+", entries_raw)
+        entries = {"1": "Single", "2": "Double"}.get(m.group(0), m.group(0)) if m else None
+    m = re.search(r"(\d{1,3})\s*DAY", raw["stay_duration"].upper())
+    stay_days = int(m.group(1)) if m else None
+    valid_from = _parse_printed_date(raw["valid_from"])
+    printed_until = _parse_printed_date(raw["valid_until"])
+    until = date.fromisoformat(mrz["expiry_date"]) if mrz.get("expiry_date") else printed_until
+
+    today = _utcnow().date()
+    if until and until < today:
+        entry_status = "EXPIRED"
+    elif valid_from and today < valid_from:
+        entry_status = "NOT YET VALID"
+    elif until:
+        entry_status = "VALID FOR ENTRY"
+    else:
+        entry_status = "UNKNOWN"
+    printed_number = re.sub(r"[^A-Z0-9]", "", raw["visa_number"].upper().replace("$", "S"))
+    return {
+        "visa_number": mrz.get("doc_number") or printed_number or None,
+        "printed_visa_number": printed_number or None,
+        "visa_type": vtype,
+        "visa_type_label": {"A": "Airport transit", "B": "Transit", "C": "Short stay",
+                            "D": "Long stay (national)"}.get(vtype or "", None),
+        "entries": entries,
+        "stay_duration_days": stay_days,
+        "valid_from": valid_from.isoformat() if valid_from else None,
+        "valid_until": until.isoformat() if until else None,
+        "printed_until_matches_mrz": (printed_until == until) if printed_until and until else None,
+        "entry_status": entry_status,
+        "days_remaining": (until - today).days if until and entry_status == "VALID FOR ENTRY" else None,
+        "raw": raw,
+    }
+
+
+# =========================================================================== #
+# IMAGE METADATA (EXIF / XMP) ANALYSIS
+# =========================================================================== #
+EDITING_SOFTWARE = ("photoshop", "gimp", "canva", "lightroom", "affinity", "pixelmator", "paint.net",
+                    "picsart", "snapseed", "photopea", "corel", "paintshop", "fotor", "facetune", "pixlr")
+_EXIF_DT_FORMAT = "%Y:%m:%d %H:%M:%S"
+
+
+def _exif_dt(value: Any) -> Optional[datetime]:
+    try:
+        return datetime.strptime(str(value).strip("\x00 ").strip(), _EXIF_DT_FORMAT)
+    except (TypeError, ValueError):
+        return None
+
+
+def analyze_image_metadata(image_path: str) -> Dict[str, Any]:
+    """
+    Inspect EXIF (Pillow getexif) and embedded XMP for signs of editing:
+      - Software / ProcessingSoftware / XMP CreatorTool naming an image editor
+      - a modification time (DateTime) later than the capture time (DateTimeOriginal)
+    Missing metadata is reported but is not suspicious on its own: webcams, scanners
+    and messaging apps often strip it.
+    """
+    with Image.open(image_path) as im:
+        exif = im.getexif()
+        xmp_raw = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or b""
+        try:
+            sub = exif.get_ifd(0x8769)          # Exif sub-IFD: DateTimeOriginal / Digitized
+        except Exception:  # noqa: BLE001
+            sub = {}
+    if isinstance(xmp_raw, bytes):
+        xmp = xmp_raw.decode("utf-8", "ignore")
+    else:
+        xmp = str(xmp_raw)
+
+    def tag(key: int) -> Optional[str]:
+        v = exif.get(key)
+        if v is None:
+            v = sub.get(key) if hasattr(sub, "get") else None
+        if isinstance(v, bytes):
+            v = v.decode("utf-8", "ignore")
+        v = str(v).strip("\x00 ").strip() if v is not None else None
+        return v or None
+
+    make, model, software = tag(0x010F), tag(0x0110), tag(0x0131)
+    processing = tag(0x000B)
+    modified, original, digitized = tag(0x0132), tag(0x9003), tag(0x9004)
+    creator_tool = None
+    m = re.search(r'CreatorTool(?:="|>)([^"<]+)', xmp)
+    if m:
+        creator_tool = m.group(1).strip()
+
+    texts = [t for t in (software, processing, creator_tool) if t]
+    hits = sorted({name for name in EDITING_SOFTWARE for t in texts if name in t.lower()})
+    if not hits and re.search(r"photoshop:|xmpMM:History|stEvt:softwareAgent", xmp):
+        hits = ["edit history in XMP"]
+
+    dt_mod, dt_orig = _exif_dt(modified), _exif_dt(original) or _exif_dt(digitized)
+    gap = (dt_mod - dt_orig).total_seconds() if dt_mod and dt_orig else None
+    timestamp_mismatch = gap is not None and gap > 60
+
+    present = bool(len(exif) or xmp)
+    if hits:
+        status = "EDITING SOFTWARE DETECTED"
+    elif timestamp_mismatch:
+        status = "MODIFIED AFTER CAPTURE"
+    elif not present:
+        status = "NO METADATA"
+    else:
+        status = "CONSISTENT"
+    return {
+        "status": status,
+        "metadata_present": present,
+        "tag_count": int(len(exif)) + (int(len(sub)) if hasattr(sub, "__len__") else 0),
+        "make": make, "model": model, "software": software or processing, "creator_tool": creator_tool,
+        "editing_software": hits,
+        "created": original or digitized, "modified": modified,
+        "modified_after_capture_seconds": int(gap) if gap is not None else None,
+        "timestamp_mismatch": bool(timestamp_mismatch),
+    }
+
+
 def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
     """
     OCR the Machine Readable Zone and verify every ICAO 9303 check digit.
@@ -899,6 +1088,13 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
             out["checksum_errors"].append("date of birth in the future")
     names = [n for n in (out.get("given_names"), out.get("surname")) if n]
     out["full_name"] = " ".join(names) if names else None
+    out["gender"] = {"M": "Male", "F": "Female", "X": "Unspecified", "<": "Unspecified"}.get(
+        (out.get("sex") or "").upper()) if out.get("sex") else None
+    if out.get("mrz_type") == "MRV-A":
+        try:
+            out["visa"] = extract_visa_fields(bgr, out)
+        except Exception as exc:  # noqa: BLE001 - printed visa fields are informative only
+            out["visa"] = {"error": f"visa field OCR failed: {exc}"}
     return out
 
 
@@ -1201,6 +1397,7 @@ def compute_risk_verdict(
     bio: Dict[str, Any],
     blacklist_hit: Optional[Dict[str, Any]] = None,
     duplicate_hits: Optional[List[Dict[str, Any]]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Aggregate every layer into a 0-100 trust score, itemised flags and verdict.
@@ -1226,6 +1423,22 @@ def compute_risk_verdict(
                            f"{ela.get('anomaly_percent', 0):.2f}% of blocks deviate from the baseline.", 5, "ELA"))
     if ela.get("note"):
         flags.append(_flag("ELA_LIMITED", "INFO", "ELA reliability reduced", ela["note"], 0, "ELA"))
+
+    # Metadata (part of tampering detection). Supporting evidence only: an edit history
+    # is suspicious on an ID scan, but a stripped or missing EXIF block is normal.
+    meta = metadata or {}
+    if meta.get("editing_software"):
+        flags.append(_flag("EXIF_EDITING_SOFTWARE", "MEDIUM", "Edited with image software",
+                           f"Image metadata names {', '.join(meta['editing_software'])}"
+                           f" ({meta.get('software') or meta.get('creator_tool') or 'software tag'}).", 10, "ELA"))
+    elif meta.get("timestamp_mismatch"):
+        flags.append(_flag("EXIF_MODIFIED", "LOW", "Modified after capture",
+                           f"File was modified {meta.get('modified')} after capture at {meta.get('created')}.", 5, "ELA"))
+
+    visa = mrz.get("visa") or {}
+    if visa.get("entry_status") == "NOT YET VALID":
+        flags.append(_flag("VISA_NOT_YET_VALID", "MEDIUM", "Visa not yet valid",
+                           f"The visa is only valid for entry from {visa.get('valid_from')}.", 20, "MRZ"))
 
     # ---- Layer 2: MRZ ----
     if mrz.get("ocr_error") and not mrz.get("ocr_ok"):

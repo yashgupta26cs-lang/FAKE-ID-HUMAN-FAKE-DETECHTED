@@ -346,13 +346,32 @@ def scanner(img: Image.Image, seed: int) -> Image.Image:
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
 
-def save_scan(img: Image.Image, path: str) -> None:
-    img.convert("RGB").save(path, "JPEG", quality=SCAN_QUALITY, subsampling=SCAN_SUBSAMPLING, optimize=True)
+SCANNED_AT = "2026:11:28 10:14:{:02d}"          # fictional capture time written into the scan EXIF
 
 
-def save_edit(img: Image.Image, path: str) -> None:
+def scan_exif(seq: int, software: Optional[str] = None, modified: Optional[str] = None) -> bytes:
+    """EXIF block of a flatbed scan (fictional scanner). An editor export replaces the
+    Software tag and stamps a later modification time, as real editors do."""
+    ex = Image.Exif()
+    taken = SCANNED_AT.format(seq % 60)
+    ex[0x010F] = "Specimen Imaging"           # Make
+    ex[0x0110] = "FS-4800 Flatbed"            # Model
+    ex[0x0131] = software or "ScanDesk 3.2"   # Software
+    ex[0x0132] = modified or taken            # DateTime (last modification)
+    ex[0x8769] = {0x9003: taken,             # Exif IFD: DateTimeOriginal
+                  0x9004: taken}             #           DateTimeDigitized
+    return ex.tobytes()
+
+
+def save_scan(img: Image.Image, path: str, seq: int = 0) -> None:
+    img.convert("RGB").save(path, "JPEG", quality=SCAN_QUALITY, subsampling=SCAN_SUBSAMPLING, optimize=True,
+                            exif=scan_exif(seq))
+
+
+def save_edit(img: Image.Image, path: str, seq: int = 0, software: str = "", modified: str = "") -> None:
     """Export from an image editor: forgers re-save the doctored scan at high quality."""
-    img.convert("RGB").save(path, "JPEG", quality=EDIT_QUALITY, subsampling=SCAN_SUBSAMPLING, optimize=True)
+    img.convert("RGB").save(path, "JPEG", quality=EDIT_QUALITY, subsampling=SCAN_SUBSAMPLING, optimize=True,
+                            exif=scan_exif(seq, software, modified))
 
 
 def reload(path: str) -> Image.Image:
@@ -667,7 +686,7 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
     for key, doc in docs.items():
         page = scanner(render(doc), seed=doc.seed + 7)
         if key in names:
-            save_scan(page, P(names[key]))
+            save_scan(page, P(names[key]), seq=int(key))
             scans[key] = reload(P(names[key]))
         else:
             tmp = io.BytesIO()
@@ -676,11 +695,14 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
             scans[key] = Image.open(tmp).convert("RGB")
 
     # 05: DOB forged on the UK-style passport (1985 -> 1988)
-    save_edit(forge_dob(scans["02"], docs["02"], "1988-11-23", seed=55), P(CASES[4][0]))
+    save_edit(forge_dob(scans["02"], docs["02"], "1988-11-23", seed=55), P(CASES[4][0]), seq=2,
+              software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:01 22:41:07")
     # 06: photo swap on an EU-style passport (holder d, intruder e)
-    save_edit(swap_photo(scans["06"], docs["06"], load_portrait("e"), seed=66), P(CASES[5][0]))
+    save_edit(swap_photo(scans["06"], docs["06"], load_portrait("e"), seed=66), P(CASES[5][0]), seq=6,
+              software="GIMP 2.10.36", modified="2026:12:02 01:12:55")
     # 07: spliced entry stamp on the EU-style passport #03
-    save_edit(forge_stamp(scans["03"], seed=77), P(CASES[6][0]))
+    save_edit(forge_stamp(scans["03"], seed=77), P(CASES[6][0]), seq=3,
+              software="Canva", modified="2026:12:03 18:05:30")
 
     selfies = {
         "01_selfie_valid.jpg": ("a", 11, 1.08, (0.01, 0.02), 2.0, 1.05, 0.03),

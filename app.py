@@ -355,6 +355,10 @@ def screen(
     except Exception as exc:  # noqa: BLE001 - one layer failing must not kill the scan
         ela = {"tampered": False, "anomaly_percent": 0.0, "integrity_score": 0.0,
                "suspicious_regions": [], "error": f"ELA failed: {exc}", "note": "ELA unavailable"}
+    try:
+        metadata = verifier.analyze_image_metadata(doc_path)
+    except Exception as exc:  # noqa: BLE001
+        metadata = {"status": "UNREADABLE", "error": f"metadata read failed: {exc}", "editing_software": []}
     timings["ela_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
     # Layer 2 - MRZ OCR + checksums
@@ -388,7 +392,7 @@ def screen(
     timings["database_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
     # Layer 4 - Verdict
-    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates)
+    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata)
     if bio.get("status") == "ERROR":
         risk["flags"].append({"code": "BIOMETRIC_ERROR", "severity": "HIGH", "title": "Biometric layer error",
                               "detail": bio.get("error"), "penalty": 0, "layer": "BIOMETRIC"})
@@ -438,6 +442,11 @@ def screen(
             "largest_cluster_blocks": ela.get("largest_flagged_cluster_blocks"),
             "summary": f"ELA Peak/Median Ratio: {float(ela.get('peak_median_ratio') or 0):.2f}x",
         },
+        "metadata": {
+            "status": metadata.get("status"),
+            "summary": f"EXIF Metadata: {metadata.get('status')}"
+                       + (f" ({', '.join(metadata.get('editing_software') or [])})" if metadata.get("editing_software") else ""),
+        },
         "biometric": {
             "engine": bio.get("engine"),
             "cosine_similarity": bio.get("similarity"),
@@ -466,12 +475,17 @@ def screen(
             "given_names": mrz.get("given_names"),
             "full_name": mrz.get("full_name"),
             "nationality": mrz.get("nationality"),
+            "sex": mrz.get("sex"),
+            "gender": mrz.get("gender"),
+            "document_type": "VISA" if mrz.get("mrz_type") == "MRV-A" else ("PASSPORT" if mrz.get("mrz_type") == "TD3" else None),
+            "visa": mrz.get("visa"),
             "dob": mrz.get("dob"),
             "expiry_date": mrz.get("expiry_date"),
             "is_expired": mrz.get("is_expired"),
         },
         "layers": {
             "ela": ela_public,
+            "metadata": metadata,
             "mrz": mrz_public,
             "biometric": bio_public,
             "watchlist": {"hit": blacklist_hit is not None, "record": blacklist_hit},

@@ -607,6 +607,14 @@
         const list = nums.length ? ` (${joinWords(nums.slice(0, 3))})` : "";
         return `This face was already verified under ${nums.length > 1 ? "other document numbers" : "a different document number"}${list}. One person should not hold two identities.`;
       }
+      case "EXIF_EDITING_SOFTWARE": {
+        const meta = layers.metadata || {};
+        return `The image file's metadata shows it was saved by editing software (${meta.software || (meta.editing_software || []).join(", ")}), not straight from a scanner or camera.`;
+      }
+      case "EXIF_MODIFIED":
+        return "The image file was modified after it was captured, according to its metadata.";
+      case "VISA_NOT_YET_VALID":
+        return `The visa is not valid for entry until ${fmtDate(((data.document || {}).visa || {}).valid_from)}.`;
       case "LOW_IMAGE_QUALITY":
         return flag.detail || "The photo is too blurry or dark for reliable verification. Please retake or upload a clearer, well-lit photo.";
       case "BIOMETRIC_ERROR":
@@ -714,6 +722,17 @@
     return el("figure", null, frame, el("figcaption", { text: caption }));
   }
 
+  function metaValue(meta) {
+    if (!meta || !meta.status) return "Not checked";
+    const kind = meta.status === "CONSISTENT" ? "real" : meta.status === "NO METADATA" || meta.status === "UNREADABLE" ? "review" : "fake";
+    const bits = [];
+    if (meta.software) bits.push(`software: ${meta.software}`);
+    if (meta.make || meta.model) bits.push([meta.make, meta.model].filter(Boolean).join(" "));
+    if (meta.created) bits.push(`captured ${meta.created}`);
+    if (meta.modified && meta.modified !== meta.created) bits.push(`modified ${meta.modified}`);
+    return el("span", null, statusText(titleCase(meta.status), kind), bits.length ? ` · ${bits.join(" · ")}` : "");
+  }
+
   function buildTechnical(data) {
     const layers = data.layers || {};
     const mrz = layers.mrz || {};
@@ -758,6 +777,7 @@
     };
     if (eng.mrz) addPart(eng.mrz.summary);
     if (eng.ela) addPart(`${eng.ela.summary} (largest edited cluster: ${Number(eng.ela.largest_cluster_blocks || 0)} blocks)`);
+    if (eng.metadata) addPart(eng.metadata.summary.replace(/: CONSISTENT/, ": PASS (CONSISTENT)").replace(/: EDITING SOFTWARE DETECTED/, ": FAIL (EDITING SOFTWARE)").replace(/: MODIFIED AFTER CAPTURE/, ": FAIL (MODIFIED AFTER CAPTURE)"));
     if (eng.biometric) addPart(`${eng.biometric.summary} (threshold ${Number(eng.biometric.threshold || 0).toFixed(2)}, ${eng.biometric.engine || "—"})`);
     if (eng.watchlist) addPart(eng.watchlist.summary);
     if (line.childNodes.length) {
@@ -775,6 +795,8 @@
       kvList([
         ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
         ["Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
+        ["Document type", doc.document_type === "VISA" ? "Visa (MRV-A)" : doc.document_type === "PASSPORT" ? "Passport (TD3)" : "—"],
+        ["Gender", doc.gender ? `${doc.gender}${doc.sex ? ` (${doc.sex})` : ""}` : "Not read"],
         ["Nationality", doc.nationality || "—"],
         ["Date of birth", fmtDate(doc.dob)],
         ["Expiry date", doc.is_expired
@@ -795,6 +817,20 @@
     if (Array.isArray(mrz.mrz_lines) && mrz.mrz_lines.length) {
       extracted.push(el("pre", { class: "mrz-block", text: mrz.mrz_lines.join("\n") }));
     }
+    const visa = doc.visa;
+    if (visa && !visa.error) {
+      const entryKind = visa.entry_status === "VALID FOR ENTRY" ? "real" : visa.entry_status === "UNKNOWN" ? "review" : "fake";
+      extracted.push(el("h3", { class: "sub-h3", text: "Visa details" }), kvList([
+        ["Visa number", el("span", { class: "mono", text: visa.visa_number || "Not read" })],
+        ["Visa type", visa.visa_type ? `${visa.visa_type}${visa.visa_type_label ? ` · ${visa.visa_type_label}` : ""}` : "Not read"],
+        ["Entries", visa.entries || "Not read"],
+        ["Duration of stay", visa.stay_duration_days ? `${visa.stay_duration_days} days` : "Not read"],
+        ["Valid", `${fmtDate(visa.valid_from)} to ${fmtDate(visa.valid_until)}`],
+        ["Entry validation", el("span", null, statusText(titleCase(visa.entry_status || "Unknown"), entryKind),
+          visa.days_remaining !== null && visa.days_remaining !== undefined ? ` · ${visa.days_remaining} days left` : "",
+          visa.printed_until_matches_mrz === false ? " · printed end date differs from the MRZ" : "")],
+      ]));
+    }
     sections.push(techSection("Extracted data", ...extracted));
 
     // 2. Image forensics
@@ -812,6 +848,7 @@
         ["Result", elaStatus],
         ["Anomalous area", `${Number(ela.anomaly_percent || 0).toFixed(2)}% of textured blocks`],
         ["Image integrity", `${Math.round(Number(ela.integrity_score || 0))}/100`],
+        ["Metadata (EXIF)", metaValue(layers.metadata)],
       ]),
       el("p", { class: "tech-note", text: "The page is re-saved as a JPEG and compared with the upload. Areas pasted in from another image re-compress differently and light up as boxed hot spots." }),
     ));

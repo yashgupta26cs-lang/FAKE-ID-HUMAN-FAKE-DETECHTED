@@ -107,6 +107,8 @@ class _Report(FPDF):
 
 
 def _section(pdf: _Report, title: str) -> None:
+    if pdf.get_y() + 30 > pdf.page_break_trigger:   # keep a heading with its first rows
+        pdf.add_page()
     pdf.ln(4)
     pdf.set_font(pdf.sans, "B", 9)
     pdf.set_text_color(*INK)
@@ -123,6 +125,13 @@ def _rows(pdf: _Report, rows: List[Tuple[str, str]], key_w: float = 52, mono_key
     pdf.set_draw_color(*LINE)
     pdf.set_line_width(0.2)
     for key, value in rows:
+        # Measure first, then break the page ourselves: a row must never straddle a page.
+        pdf.set_font(pdf.sans, "", 9)
+        n_key = len(pdf.multi_cell(key_w, 5.6, pdf.t(key), dry_run=True, output="LINES"))
+        pdf.set_font(pdf.mono if key in mono_keys else pdf.sans, "", 9)
+        n_val = len(pdf.multi_cell(width - key_w, 5.6, pdf.t(value), dry_run=True, output="LINES"))
+        if pdf.get_y() + max(n_key, n_val, 1) * 5.6 > pdf.page_break_trigger:
+            pdf.add_page()
         y0 = pdf.get_y()
         pdf.set_font(pdf.sans, "", 9)
         pdf.set_text_color(*MUTED)
@@ -255,12 +264,37 @@ def build_report(payload: Dict[str, Any]) -> bytes:
     _rows(pdf, [
         ("Full name", (doc.get("full_name") or "Not read").title()),
         ("Document number", doc.get("doc_number") or "Not read"),
+        ("Document type", {"VISA": "Visa (MRV-A)", "PASSPORT": "Passport (TD3)"}.get(doc.get("document_type") or "", "-")),
+        ("Gender", f"{doc.get('gender')} ({doc.get('sex')})" if doc.get("gender") else "Not read"),
         ("Nationality", doc.get("nationality") or "-"),
         ("Date of birth", _date(doc.get("dob"))),
         ("Expiry date", _date(doc.get("expiry_date")) + (" (expired)" if doc.get("is_expired") else "")),
     ], mono_keys=("Document number",))
 
+    visa = doc.get("visa") or {}
+    if visa and not visa.get("error"):
+        _section(pdf, "Visa details")
+        _rows(pdf, [
+            ("Visa number", visa.get("visa_number") or "Not read"),
+            ("Visa type", (visa.get("visa_type") or "Not read")
+             + (f" · {visa['visa_type_label']}" if visa.get("visa_type_label") else "")),
+            ("Entries", visa.get("entries") or "Not read"),
+            ("Duration of stay", f"{visa['stay_duration_days']} days" if visa.get("stay_duration_days") else "Not read"),
+            ("Validity", f"{_date(visa.get('valid_from'))} to {_date(visa.get('valid_until'))}"),
+            ("Entry validation", (visa.get("entry_status") or "UNKNOWN")
+             + (f" · {visa['days_remaining']} days left" if visa.get("days_remaining") is not None else "")),
+        ], mono_keys=("Visa number",))
+
     mrz, ela, bio = layers.get("mrz") or {}, layers.get("ela") or {}, layers.get("biometric") or {}
+    meta = layers.get("metadata") or {}
+    meta_bits = [meta.get("status") or "Not checked"]
+    if meta.get("software"):
+        meta_bits.append(f"software: {meta['software']}")
+    if meta.get("created"):
+        meta_bits.append(f"captured {meta['created']}")
+    if meta.get("modified") and meta.get("modified") != meta.get("created"):
+        meta_bits.append(f"modified {meta['modified']}")
+    meta_text = " · ".join(meta_bits)
     watch, multi = layers.get("watchlist") or {}, layers.get("multiple_identity") or {}
     checks = mrz.get("checksum_details") or {}
     if not mrz.get("mrz_found"):
@@ -284,6 +318,7 @@ def build_report(payload: Dict[str, Any]) -> bytes:
     _section(pdf, "4-layer diagnostic breakdown")
     _rows(pdf, [
         ("L1 ELA forensics", ela_text),
+        ("L1 Metadata (EXIF)", meta_text),
         ("L2 MRZ checksum", mrz_text),
         ("L3 Biometric match", bio_text),
         ("L4 Watchlist", watch_text),

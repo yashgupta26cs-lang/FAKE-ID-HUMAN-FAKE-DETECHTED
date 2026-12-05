@@ -932,3 +932,4 @@ optgroup { font-weight: 700; color: #0F172A; }
 @media (max-width: 560px) {
   .result-actions { grid-template-columns: minmax(0, 1fr); }
 }
+.sub-h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text); }
