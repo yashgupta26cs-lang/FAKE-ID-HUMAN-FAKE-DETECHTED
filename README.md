@@ -6,6 +6,7 @@ deep-learning frameworks (no TensorFlow / PyTorch / DeepFace; face matching uses
 
 | Layer | What it does |
 |---|---|
+| L0 Image quality | Blur (Laplacian variance of the page, or of the detected face) and lighting (mean grey level, 45–235) are checked first. A blurry, motion-smeared, dark or glared photo returns **CHECK AGAIN — LOW IMAGE QUALITY** instead of a possibly false FAKE. |
 | L1 ELA forensics | Re-saves the document at JPEG Q90 and maps the luma compression error. Each 16×16 block's error is compared with blocks of similar edge density (robust median/MAD z-score); a connected cluster of outliers is a spliced region, and a large one (≥ 24 blocks) is a critical forgery alert. The peak/median 32×32 error ratio is reported. |
 | L2 OCR + MRZ | Tesseract reads the TD3 passport or MRV-A visa MRZ (several binarisations, best check-digit score wins) and every ICAO 9303 7-3-1 check digit is recomputed. Non-MRZ IDs use a regex fallback. |
 | L3 Biometrics | YuNet face detection + SFace 128-D face embedding (OpenCV DNN, models in `models/`), cosine similarity: ≥ 0.50 match, < 0.363 mismatch. Falls back to a Haar + LBP descriptor if the models are missing. |
@@ -27,6 +28,7 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
    to its ELA heatmap, the face match percentage and the database checks.
 4. **Load test sample** (below the form) fills both steps with one of the ten specimen cases, grouped into
    *Genuine Documents (4)* and *Threat & Forgery Cases (6)*.
+   **Download PDF Report** on the result saves a formal record (never downloaded automatically).
    **Watchlist** and **History** in the header open the watchlist and the recent verifications.
 
 ## Project layout
@@ -103,6 +105,7 @@ curl -F document_image=@sample_docs/01_valid_india_passport.jpg \
 | GET | `/api/logs` | Recent scans + counters (total, cleared, flagged, rejected) |
 | DELETE | `/api/logs` | Reset scan history |
 | GET | `/api/blacklist` | Watchlist entries |
+| GET | `/api/report/{scan_id}` | On-demand PDF report (`VeriBorder_Report_<scan_id>.pdf`) of one of the last 60 verifications |
 | GET | `/api/samples` | The ten test cases and whether their files are ready |
 | GET | `/api/health` | Health probe (used by Render) |
 | GET | `/docs` | Interactive API docs |

@@ -607,6 +607,8 @@
         const list = nums.length ? ` (${joinWords(nums.slice(0, 3))})` : "";
         return `This face was already verified under ${nums.length > 1 ? "other document numbers" : "a different document number"}${list}. One person should not hold two identities.`;
       }
+      case "LOW_IMAGE_QUALITY":
+        return flag.detail || "The photo is too blurry or dark for reliable verification. Please retake or upload a clearer, well-lit photo.";
       case "BIOMETRIC_ERROR":
         return "The face comparison could not be completed.";
       default:
@@ -630,6 +632,7 @@
       items.push({ kind, text: reasonForFlag(f, data) });
     }
 
+    if (data.quality_gate) return items.slice(0, 3);
     const passes = [];
     if (bio.status === "MATCH") {
       passes.push(`The live face matches the photo on the document (${pct(bio.similarity)}% match).`);
@@ -662,12 +665,17 @@
     verdictBox.className = `verdict is-${kind}`;
     const iconBox = $("verdict-icon");
     iconBox.innerHTML = ICONS[v.icon];
-    $("verdict-label").textContent = v.label;
-    $("verdict-summary").textContent = v.summary;
+    const lowQuality = Boolean(data.quality_gate);
+    $("verdict-label").textContent = lowQuality ? "CHECK AGAIN — LOW IMAGE QUALITY" : v.label;
+    $("verdict-summary").textContent = lowQuality
+      ? "The photo is too blurry or badly lit for a reliable check. No authenticity decision was made."
+      : v.summary;
+    state.lastScanId = data.scan_id || null;
+    hide($("report-error"));
 
     const secs = Number(data.processing_time_ms) / 1000;
     $("verdict-meta").textContent =
-      `Trust score ${Number(data.trust_score) || 0}/100 · Checked in ${Number.isFinite(secs) ? secs.toFixed(1) : "—"} s · Reference ${data.scan_id || "—"}`;
+      `Trust score ${data.trust_score === null || data.trust_score === undefined ? "—" : `${Number(data.trust_score) || 0}/100`} · Checked in ${Number.isFinite(secs) ? secs.toFixed(1) : "—"} s · Reference ${data.scan_id || "—"}`;
 
     const list = $("reasons");
     list.replaceChildren(...buildReasons(data).map((r) =>
@@ -716,6 +724,26 @@
     const doc = data.document || {};
     const media = data.media || {};
     const sections = [];
+
+    // Image quality pre-check
+    const quality = layers.quality || {};
+    const qRow = (q) => {
+      if (!q || q.ok === undefined) return "Not checked";
+      const state = q.ok ? statusText("OK", "real") : statusText((q.problems || []).join(", ") || "Failed", "review");
+      return el("span", null, state,
+        ` · sharpness ${Number(q.sharpness || 0).toFixed(0)} (min ${Number(q.sharpness_min || 0).toFixed(0)}, ${q.sharpness_region || "image"})` +
+        ` · brightness ${Number(q.brightness || 0).toFixed(0)} (45–235)`);
+    };
+    const qualitySection = techSection("Image quality check",
+      kvList([["Document photo", qRow(quality.document)], ["Face photo", qRow(quality.selfie)]]),
+      el("p", { class: "tech-note", text: "Sharpness is the variance of the Laplacian (edge strength), measured on the page or on the detected face. Brightness is the mean grey level." }));
+    if (data.quality_gate) {
+      sections.push(qualitySection);
+      sections.push(el("div", { class: "figures", style: "margin-top:16px" },
+        figure(media.document_url, "Document photo", "Uploaded document"),
+        figure(media.selfie_url, "Face photo", "Uploaded face photo")));
+      return sections;
+    }
 
     // 0. Live engine transparency: the raw figures the verdict came from
     const eng = data.engine || {};
@@ -816,6 +844,8 @@
       ])),
     ));
 
+    sections.push(qualitySection);
+
     // 4. Database checks
     const rec = watch.record || {};
     const watchValue = watch.hit
@@ -850,6 +880,38 @@
 
     return sections;
   }
+
+  // ------------------------------------------------------------------ PDF report (on demand only)
+  const reportBtn = $("report-btn");
+  reportBtn.addEventListener("click", async () => {
+    const id = state.lastScanId;
+    const errNode = $("report-error");
+    hide(errNode);
+    if (!id || reportBtn.getAttribute("aria-busy") === "true") return;
+    reportBtn.setAttribute("aria-busy", "true");
+    const label = reportBtn.textContent;
+    reportBtn.textContent = "Preparing PDF…";
+    try {
+      const res = await fetch(`/api/report/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (!res.ok) {
+        let msg = "The report could not be created. Try again.";
+        try { const j = await res.json(); if (j && j.detail) msg = j.detail; } catch (_) { /* not JSON */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = el("a", { href: url, download: `VeriBorder_Report_${id}.pdf` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      show(errNode, e.message || "The report could not be created. Try again.");
+    } finally {
+      reportBtn.textContent = label;
+      reportBtn.removeAttribute("aria-busy");
+    }
+  });
 
   // ------------------------------------------------------------------ reset
   $("reset-btn").addEventListener("click", () => {
@@ -942,7 +1004,7 @@
             el("td", { text: s.holder_name ? titleCase(s.holder_name) : "Not read" }),
             el("td", { class: "nowrap mono", text: s.doc_number || "—" }),
             el("td", null, el("span", { class: `tag is-${kind}`, text: VERDICTS[kind].short })),
-            el("td", { class: "nowrap", text: `${Number(s.trust_score) || 0}/100` }));
+            el("td", { class: "nowrap", text: s.trust_score === null || s.trust_score === undefined ? "—" : `${Number(s.trust_score) || 0}/100` }));
         })));
     } catch (_) {
       body.replaceChildren(loadingNote("History could not be loaded. Try again."));

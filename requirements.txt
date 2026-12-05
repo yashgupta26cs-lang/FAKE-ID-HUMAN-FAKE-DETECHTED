@@ -6,3 +6,4 @@ opencv-python-headless==4.10.0.84
 Pillow==11.0.0
 pytesseract==0.3.13
 mrz==0.6.2
+fpdf2==2.8.1

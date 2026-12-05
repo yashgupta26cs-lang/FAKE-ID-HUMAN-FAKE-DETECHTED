@@ -16,6 +16,7 @@ GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries
 GET    /api/health     liveness probe
+GET    /api/report/{id} on-demand PDF report of a recent verification
 GET    /api/samples    the ten test cases (4 genuine, 6 threats) for the "Load Test Sample" menu
 GET    /samples/...    specimen test documents (generated at build, or on startup if missing)
 """
@@ -26,16 +27,18 @@ import ctypes
 import gc
 import io
 import os
+import re
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
@@ -253,6 +256,73 @@ def samples() -> Dict[str, Any]:
             "cases": cases}
 
 
+class _ReportCache:
+    """Small in-memory LRU of recent result payloads for /api/report (no images, ~10 KB each)."""
+
+    def __init__(self, size: int = 60) -> None:
+        self.size = size
+        self._data: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def put(self, key: str, value: Dict[str, Any]) -> None:
+        with self._lock:
+            self._data[key] = value
+            self._data.move_to_end(key)
+            while len(self._data) > self.size:
+                self._data.popitem(last=False)
+
+    def get(self, key: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return self._data.get(key)
+
+
+_REPORTS = _ReportCache()
+
+LOW_QUALITY_VERDICT = "CHECK AGAIN — LOW IMAGE QUALITY"
+
+
+def _safe_quality(path: str, kind: str) -> Dict[str, Any]:
+    try:
+        return verifier.check_image_quality(path, kind)
+    except Exception as exc:  # noqa: BLE001 - the gate must never block a scan on its own error
+        return {"kind": kind, "ok": True, "problems": [], "error": f"quality check failed: {exc}"}
+
+
+def _low_quality_payload(scan_id: str, quality: Dict[str, Any], doc_path: str, selfie_path: str,
+                         timings: Dict[str, float], t0: float) -> Dict[str, Any]:
+    parts = []
+    for key, name in (("document", "document photo"), ("selfie", "face photo")):
+        q = quality[key]
+        if not q.get("ok", True):
+            parts.append(f"The uploaded {name} is {' and '.join(q.get('problems') or ['unclear'])}")
+    detail = "; ".join(parts) + ". Please retake or upload a clearer, well-lit photo."
+    flags = [{"code": "LOW_IMAGE_QUALITY", "severity": "HIGH", "title": "LOW IMAGE QUALITY",
+              "detail": detail, "penalty": 0, "layer": "QUALITY"}]
+    timestamp = _now_iso()
+    database.save_scan_record(
+        scan_id=scan_id, doc_number=None, holder_name=None, nationality=None, dob=None, expiry_date=None,
+        trust_score=None, verdict="FLAG — LOW IMAGE QUALITY", flags=flags, face_signature=None, timestamp=timestamp,
+    )
+    return {
+        "scan_id": scan_id,
+        "timestamp": timestamp,
+        "verdict": LOW_QUALITY_VERDICT,
+        "verdict_code": "FLAG",
+        "quality_gate": True,
+        "trust_score": None,
+        "critical_count": 0,
+        "flags": flags,
+        "document": {},
+        "layers": {"quality": quality},
+        "media": {"document_url": _public_url(doc_path), "selfie_url": _public_url(selfie_path),
+                  "ela_heatmap_url": None},
+        "engine": None,
+        "timings": timings,
+        "processing_time_ms": round((time.perf_counter() - t0) * 1000, 1),
+        "disclaimer": "Image quality too low for the forensic layers; no authenticity decision was made.",
+    }
+
+
 @app.post("/api/screen")
 def screen(
     document_image: UploadFile = File(..., description="Passport / ID data page image"),
@@ -266,6 +336,17 @@ def screen(
     selfie_path = _save_upload(live_selfie, "selfie", scan_id)
     ela_path = os.path.join(UPLOAD_DIR, f"{scan_id}_ela.jpg")
     timings: Dict[str, float] = {}
+
+    # Layer 0 - image quality gate. A blurry or badly lit photo cannot be judged
+    # reliably, so it gets "CHECK AGAIN" instead of a possibly false "FAKE".
+    t = time.perf_counter()
+    quality = {"document": _safe_quality(doc_path, "document"), "selfie": _safe_quality(selfie_path, "face")}
+    timings["quality_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    if not (quality["document"]["ok"] and quality["selfie"]["ok"]):
+        payload = _low_quality_payload(scan_id, quality, doc_path, selfie_path, timings, t0)
+        _REPORTS.put(scan_id, payload)
+        _prune_uploads()
+        return JSONResponse(payload)
 
     # Layer 1 - Error Level Analysis
     t = time.perf_counter()
@@ -408,7 +489,27 @@ def screen(
         "disclaimer": "Synthetic demo. MRZ check digits prove internal consistency only; "
                       "decisions require officer review.",
     }
+    payload["layers"]["quality"] = quality
+    _REPORTS.put(scan_id, payload)
     return JSONResponse(payload)
+
+
+@app.get("/api/report/{scan_id}")
+def report(scan_id: str) -> Response:
+    """On-demand PDF record of one verification (kept in memory for the last scans only)."""
+    if not re.fullmatch(r"SCN-\d{14}-[0-9A-F]{8}", scan_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid scan id.")
+    payload = _REPORTS.get(scan_id)
+    if payload is None:
+        raise HTTPException(status_code=404,
+                            detail="This report is no longer available on the server. Verify the document again.")
+    import report_pdf  # loaded on first use only, keeps start-up memory low
+
+    pdf = report_pdf.build_report(payload)
+    _release_memory()
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="VeriBorder_Report_{scan_id}.pdf"',
+                             "Cache-Control": "no-store"})
 
 
 @app.get("/api/logs")

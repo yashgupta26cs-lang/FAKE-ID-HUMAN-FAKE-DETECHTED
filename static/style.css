@@ -906,3 +906,29 @@ select:disabled { color: var(--muted); background-color: var(--subtle); cursor: 
 .engine-line .is-fail { color: #F87171; font-weight: 700; }
 .engine-line .is-key { color: #93C5FD; }
 optgroup { font-weight: 700; color: #0F172A; }
+
+/* ------------------------------------------------------------------ */
+/* Result actions                                                      */
+/* ------------------------------------------------------------------ */
+.result-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 24px;
+}
+.result-actions .btn { width: 100%; }
+.btn-secondary {
+  border: 2px solid #0F172A;
+  color: #0F172A;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.btn-secondary:hover { background: #0F172A; color: #FFFFFF; }
+.btn-secondary.btn-sm { text-transform: none; letter-spacing: 0; font-weight: 600; border-width: 1px; border-color: var(--line-strong); }
+.btn-secondary.btn-sm:hover { background: var(--subtle); color: var(--text); }
+.btn-secondary[aria-busy="true"] { cursor: progress; background: #E2E8F0; color: #334155; }
+#report-error { margin-top: 10px; }
+@media (max-width: 560px) {
+  .result-actions { grid-template-columns: minmax(0, 1fr); }
+}

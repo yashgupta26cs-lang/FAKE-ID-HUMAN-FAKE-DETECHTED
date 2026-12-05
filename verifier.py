@@ -116,6 +116,108 @@ def _load_bgr(image_path: str) -> np.ndarray:
 
 
 # =========================================================================== #
+# LAYER 0 - IMAGE QUALITY PRE-CHECK
+# =========================================================================== #
+# Calibrated on the specimen scans and selfies (see README):
+#   document page at 1000 px long side: sharp scans 1000-1500, Gaussian blur sigma 2 ~110, sigma 3 ~30
+#   face crop at 256 px: sharp selfies 85-190, blur sigma ~1 px 28-60, sigma ~2 px 7-14
+QUALITY_DOC_BLUR_MIN = 60.0          # Laplacian variance of the page below this = too blurry to read
+QUALITY_FACE_BLUR_MIN = 12.0         # Laplacian variance of the face crop below this = too blurry to match
+QUALITY_WHOLE_BLUR_MIN = 4.0         # selfie with no detectable face: whole frame at 1000 px
+QUALITY_DOC_MOTION_MIN = 15.0        # weakest directional 2nd derivative variance (sharp pages 370+, 12 px smear ~15)
+QUALITY_DARK_MAX = 45.0              # mean grey level below this = too dark
+QUALITY_BRIGHT_MIN = 235.0           # mean grey level above this = overexposed / glare
+
+
+def _resize_long_side(gray: np.ndarray, long_side: int) -> np.ndarray:
+    h, w = gray.shape[:2]
+    scale = long_side / float(max(h, w))
+    if abs(scale - 1.0) < 1e-3:
+        return gray
+    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+    return cv2.resize(gray, (max(1, int(round(w * scale))), max(1, int(round(h * scale)))), interpolation=interp)
+
+
+def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, Any]:
+    """
+    Fast blur / lighting gate run before the forensic layers.
+
+    Blur: variance of the Laplacian (sharp edges -> high variance). The image is first
+    rescaled to a fixed size so the figure does not depend on the upload resolution. For
+    a face photo the measurement is taken on the detected face only, because a soft or
+    plain background would otherwise make every webcam selfie look blurry.
+    Lighting: mean grey level of the whole image (< 45 too dark, > 235 overexposed).
+    """
+    bgr = _load_bgr(image_path)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    brightness = float(gray.mean())
+    region = "page"
+    if kind == "face":
+        box = None
+        if _YUNET is not None:
+            try:
+                h, w = bgr.shape[:2]
+                scale = min(1.0, 1280.0 / max(h, w))
+                small = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else bgr
+                _YUNET.setInputSize((small.shape[1], small.shape[0]))
+                _, faces = _YUNET.detect(small)
+                if faces is not None and len(faces):
+                    f = max(faces, key=lambda r: r[2] * r[3])
+                    x, y, fw, fh = [int(v / scale) for v in f[:4]]
+                    x, y = max(0, x), max(0, y)
+                    if fw > 16 and fh > 16:
+                        box = (x, y, fw, fh)
+            except Exception:  # noqa: BLE001 - quality gate must never break a scan
+                box = None
+        if box is not None:
+            x, y, fw, fh = box
+            sharp_src = _resize_long_side(gray[y:y + fh, x:x + fw], 256)
+            blur_min, region = QUALITY_FACE_BLUR_MIN, "face"
+        else:
+            sharp_src = _resize_long_side(gray, 1000)
+            blur_min, region = QUALITY_WHOLE_BLUR_MIN, "frame"
+    else:
+        sharp_src = _resize_long_side(gray, 1000)
+        blur_min = QUALITY_DOC_BLUR_MIN
+    sharpness = float(cv2.Laplacian(sharp_src, cv2.CV_64F).var())
+    # Motion blur smears edges in one direction only, which the Laplacian (sum of both
+    # directions) can miss: check the weaker of the x and y second derivatives as well.
+    directional = None
+    if kind != "face":
+        directional = float(min(cv2.Sobel(sharp_src, cv2.CV_64F, 2, 0, ksize=1).var(),
+                                cv2.Sobel(sharp_src, cv2.CV_64F, 0, 2, ksize=1).var()))
+
+    too_dark = brightness < QUALITY_DARK_MAX
+    too_bright = brightness > QUALITY_BRIGHT_MIN
+    motion = directional is not None and directional < QUALITY_DOC_MOTION_MIN
+    # A dim photo has low contrast, which also lowers the edge variance; report the
+    # lighting problem alone in that case rather than calling it blurry.
+    too_blurry = (sharpness < blur_min or motion) and not too_dark
+    problems = []
+    if too_blurry:
+        problems.append("motion-blurred" if motion and sharpness >= blur_min else "too blurry")
+    if too_dark:
+        problems.append("too dark")
+    if too_bright:
+        problems.append("overexposed (glare)")
+    return {
+        "kind": kind,
+        "ok": not problems,
+        "too_blurry": too_blurry,
+        "poor_lighting": too_dark or too_bright,
+        "too_dark": too_dark,
+        "too_bright": too_bright,
+        "problems": problems,
+        "sharpness": round(sharpness, 1),
+        "sharpness_min": blur_min,
+        "sharpness_region": region,
+        "directional_sharpness": round(directional, 1) if directional is not None else None,
+        "brightness": round(brightness, 1),
+        "brightness_range": [QUALITY_DARK_MAX, QUALITY_BRIGHT_MIN],
+    }
+
+
+# =========================================================================== #
 # LAYER 1 - ERROR LEVEL ANALYSIS
 # =========================================================================== #
 def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, Any]:
