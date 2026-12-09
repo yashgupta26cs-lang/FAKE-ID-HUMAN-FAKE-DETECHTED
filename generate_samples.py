@@ -2,34 +2,37 @@
 VeriBorder - Specimen Test Document Generator
 =============================================
 
-Builds ``sample_docs/`` with ten test cases (4 genuine, 6 threats): specimen
-passport / visa data pages that look like flatbed scans, plus "live" selfies.
+Builds ``sample_docs/`` with twelve test cases (5 genuine, 7 threats): specimen
+passport, visa, national ID card and driving licence pages that look like
+flatbed scans, plus "live" selfies.
 
-Faces: the seven portraits in ``portraits/`` are synthetic StyleGAN faces
+Faces: the eight portraits in ``portraits/`` are synthetic StyleGAN faces
 (NVIDIA, CC BY-NC 4.0, see portraits/ATTRIBUTION.md). They are not real people.
 No face is drawn. Every document is issued by ICAO's specimen state "Utopia"
 (code UTO), carries fictional names and numbers, and is marked SPECIMEN. The
-"India / UK / EU / Schengen" names describe the page layout style only.
+"India / UK / Schengen" names describe the page layout style only.
 
 Nothing in this file decides a verdict. The threats are made the way a forger
-would make them (retyped digits, a pasted photo, a spliced stamp, a listed
-number, an expired date, a reused face), and the screening engine has to find
-them with its own maths.
+would make them (retyped digits, a pasted photo, a spliced stamp, an editor
+re-save, a listed number, an expired date, a reused face), and the screening
+engine has to find them with its own maths.
 
 Generated files
 ---------------
-Genuine
-  01_valid_india_passport.jpg      + 01_selfie_valid.jpg    -> REAL
-  02_valid_uk_passport.jpg         + 02_selfie_valid.jpg    -> REAL
-  03_valid_eu_passport.jpg         + 03_selfie_valid.jpg    -> REAL
-  04_valid_travel_visa.jpg         + 01_selfie_valid.jpg    -> REAL
-Threats
-  05_tampered_dob_passport.jpg     + 02_selfie_valid.jpg    -> FAKE (MRZ check digit + ELA)
-  06_swapped_photo_passport.jpg    + 06_selfie_holder.jpg   -> FAKE (ELA + biometric mismatch)
-  07_forged_visa_stamp.jpg         + 03_selfie_valid.jpg    -> FAKE (ELA splice)
-  08_blacklisted_interpol.jpg      + 08_selfie_holder.jpg   -> FAKE (watchlist P89451203)
-  09_expired_passport.jpg          + 09_selfie_holder.jpg   -> FAKE (expired 2022-05-11)
-  10_duplicate_identity_passport.jpg + 01_selfie_valid.jpg  -> FAKE (multiple identity, after #01)
+Genuine Documents (5)
+  01_valid_india_passport.jpg        + 01_selfie_valid.jpg  -> REAL (TD3 MRZ)
+  02_valid_uk_passport.jpg           + 02_selfie_valid.jpg  -> REAL (TD3 MRZ)
+  03_valid_schengen_visa.jpg         + 01_selfie_valid.jpg  -> REAL (MRV-A MRZ)
+  04_valid_national_id.jpg           + 04_selfie_valid.jpg  -> REAL (TD1 MRZ, front + back)
+  05_valid_driving_license.jpg       + 05_selfie_valid.jpg  -> REAL (licence number check digit)
+Threat & Forgery Cases (7)
+  06_tampered_dob_passport.jpg       + 02_selfie_valid.jpg  -> FAKE (MRZ check digit + ELA)
+  07_swapped_photo_passport.jpg      + 07_selfie_holder.jpg -> FAKE (ELA + biometric mismatch)
+  08_forged_visa_stamp.jpg           + 04_selfie_valid.jpg  -> FAKE (ELA splice)
+  09_metadata_edited_passport.jpg    + 02_selfie_valid.jpg  -> FAKE (EXIF: Adobe Photoshop)
+  10_blacklisted_passport.jpg        + 10_selfie_holder.jpg -> FAKE (watchlist P89451203)
+  11_expired_passport.jpg            + 11_selfie_holder.jpg -> FAKE (expired)
+  12_duplicate_identity_passport.jpg + 01_selfie_valid.jpg  -> FAKE (multiple identity, after #01)
 
 Usage
 -----
@@ -335,13 +338,14 @@ def scanner(img: Image.Image, seed: int) -> Image.Image:
     rng = np.random.default_rng(seed)
     img = img.filter(ImageFilter.GaussianBlur(0.65))
     arr = np.asarray(img).astype(np.float32)
-    yy, xx = np.mgrid[0:DOC_H, 0:DOC_W].astype(np.float32)
-    nx, ny = xx / DOC_W - 0.5, yy / DOC_H - 0.5
+    W, H = img.size
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    nx, ny = xx / W - 0.5, yy / H - 0.5
     light = 1.0 - 0.10 * (nx ** 2 + ny ** 2) * 2.2 - 0.025 * nx + 0.015 * ny   # lamp fall-off
     arr *= light[..., None]
     arr[..., 0] *= 1.012
     arr[..., 2] *= 0.985
-    grain = rng.normal(0, 2.6, (DOC_H, DOC_W)).astype(np.float32)
+    grain = rng.normal(0, 2.6, (H, W)).astype(np.float32)
     arr += grain[..., None] + rng.normal(0, 1.0, arr.shape)
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 
@@ -626,29 +630,208 @@ def forge_stamp(scan: Image.Image, seed: int) -> Image.Image:
 
 
 # --------------------------------------------------------------------------- #
+# ID-1 cards: TD1 national identity card and driving licence
+# --------------------------------------------------------------------------- #
+CARD_W, CARD_H = 1500, 946                 # ID-1 (85.60 x 53.98 mm) at ~445 dpi
+
+
+def build_td1(surname: str, given: str, number: str, nationality: str, dob: str, sex: str,
+              expiry: str) -> Tuple[str, str, str]:
+    """Mathematically valid TD1 (ID card) MRZ: 3 lines of 30 characters."""
+    doc = number.ljust(9, "<")[:9]
+    opt1 = "<" * 15
+    line1 = "I<UTO" + doc + icao_check_digit(doc) + opt1
+    opt2 = "<" * 11
+    head = yymmdd(dob) + icao_check_digit(yymmdd(dob)) + sex + yymmdd(expiry) + icao_check_digit(yymmdd(expiry))
+    line2 = head + nationality + opt2
+    composite = icao_check_digit(line1[5:30] + line2[0:7] + line2[8:15] + line2[18:29])
+    line2 += composite
+    line3 = mrz_name(surname, given).ljust(30, "<")[:30]
+    assert len(line1) == len(line2) == len(line3) == 30
+    return line1, line2, line3
+
+
+def licence_number(surname: str, given: str, dob: str, sex: str) -> str:
+    """15-character licence number that encodes the holder (modelled on the UK DVLA scheme):
+    surname (5, padded with 9) + decade of birth + month (+50 for women) + day + year digit
+    + two initials (padded with 9) + "9" + ICAO 7-3-1 check digit over the first 14 characters."""
+    y, m, d = dob.split("-")
+    sur = "".join(ch for ch in surname.upper() if ch.isalpha())[:5].ljust(5, "9")
+    month = int(m) + (50 if sex == "F" else 0)
+    initials = "".join(part[0] for part in given.upper().split()[:2]).ljust(2, "9")
+    body = f"{sur}{y[2]}{month:02d}{d}{y[3]}{initials}9"
+    assert len(body) == 14
+    return body + icao_check_digit(body)
+
+
+def _rounded_mask(w: int, h: int, r: int) -> Image.Image:
+    m = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(m).rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
+    return m
+
+
+def _card_base(theme: Theme, seed: int, title: str, subtitle: str) -> Tuple[Image.Image, ImageDraw.ImageDraw]:
+    card = guilloche(theme, seed).crop((150, 150, 150 + CARD_W, 150 + CARD_H))
+    d = ImageDraw.Draw(card)
+    d.rectangle([0, 0, CARD_W, 12], fill=theme.band)
+    d.text((60, 34), title, font=font("serif", 40), fill=theme.header)
+    d.text((62, 86), subtitle, font=font("sans", 22), fill=theme.header)
+    sw = d.textlength("SPECIMEN", font=font("bold", 34))
+    d.rectangle([CARD_W - 60 - sw - 24, 36, CARD_W - 60, 88], outline=SPECIMEN_RED, width=3)
+    d.text((CARD_W - 60 - sw - 12, 41), "SPECIMEN", font=font("bold", 34), fill=SPECIMEN_RED)
+    microtext_line(d, 124, f"{title} SPECIMEN NOT VALID", tuple(int(c * 0.8) for c in theme.ink1))
+    return card, d
+
+
+def _card_specimen(card: Image.Image, upto_y: int) -> Image.Image:
+    layer = Image.new("RGBA", card.size, (0, 0, 0, 0))
+    txt = Image.new("RGBA", (1300, 220), (0, 0, 0, 0))
+    ImageDraw.Draw(txt).text((10, 10), "SPECIMEN", font=font("bold", 160), fill=SPECIMEN_RED + (32,))
+    txt = txt.rotate(16, expand=True, resample=Image.BICUBIC)
+    layer.alpha_composite(txt, (int(CARD_W / 2 - txt.width / 2), int(upto_y / 2 - txt.height / 2)))
+    layer = layer.crop((0, 0, CARD_W, upto_y))
+    top = card.crop((0, 0, CARD_W, upto_y)).convert("RGBA")
+    top.alpha_composite(layer)
+    card.paste(top.convert("RGB"), (0, 0))
+    return card
+
+
+def render_id_card(doc: Doc) -> Image.Image:
+    """Front and back of a TD1 identity card on one flatbed scan (front above back),
+    the way ID cards are usually photocopied. The MRZ is on the back, as on real cards."""
+    th = THEMES["eu"]
+    portrait = load_portrait(doc.portrait)
+    lab, val = font("sans", 19), font("bold", 31)
+
+    # Front
+    front, d = _card_base(th, doc.seed, "FEDERAL REPUBLIC OF UTOPIA", "IDENTITY CARD  ·  CARTE D'IDENTITÉ")
+    px0, py0, pw, ph = 60, 180, 330, 424
+    front.paste(id_photo(portrait, pw, ph, warmth=0.02), (px0, py0))
+    d.rectangle([px0 - 1, py0 - 1, px0 + pw, py0 + ph], outline=(150, 156, 170), width=1)
+    ov = Image.new("RGBA", front.size, (0, 0, 0, 0))
+    ov.alpha_composite(seal(160, th.ink3, "UTO"), (px0 + pw - 100, py0 + ph - 100))
+    front = Image.alpha_composite(front.convert("RGBA"), ov).convert("RGB")
+    d = ImageDraw.Draw(front)
+
+    def fld(dd: ImageDraw.ImageDraw, x: int, y: int, label: str, value: str) -> None:
+        dd.text((x, y), label, font=lab, fill=tuple(int(c * 0.85) for c in th.header))
+        dd.text((x, y + 24), value, font=val, fill=INK)
+
+    c1, c2 = 450, 1010
+    fld(d, c1, 170, "Surname / Nom", doc.surname)
+    fld(d, c1, 252, "Given names / Prénoms", doc.given)
+    fld(d, c1, 334, "Sex / Sexe", doc.sex)
+    fld(d, c2 - 200, 334, "Nationality / Nationalité", "UTO")
+    fld(d, c1, 416, "Date of birth / Date de naissance", human_date(doc.dob))
+    fld(d, c1, 498, "Document No. / No du document", doc.number)
+    fld(d, c1, 580, "Date of expiry / Date d'expiration", human_date(doc.expiry))
+    ghost = id_photo(portrait, 120, 154).convert("L")
+    ghost = ImageEnhance.Contrast(ghost).enhance(0.45)
+    gx, gy = CARD_W - 60 - 120, 600
+    region = front.crop((gx, gy, gx + 120, gy + 154))
+    front.paste(Image.blend(region, Image.merge("RGB", (ghost, ghost, ghost)), 0.30), (gx, gy))
+    d = ImageDraw.Draw(front)
+    d.line([(px0, 690), (px0 + 420, 690)], fill=(120, 126, 140), width=1)
+    d.text((px0, 698), "Holder's signature", font=font("sans", 17), fill=(110, 116, 130))
+    front = _card_specimen(front, CARD_H)
+
+    # Back
+    back, d = _card_base(th, doc.seed + 1, "FEDERAL REPUBLIC OF UTOPIA", "IDENTITY CARD  ·  REVERSE")
+    fld(d, 60, 170, "Address / Adresse", "14 HARBOUR LANE, BREMEN")
+    fld(d, 60, 252, "Place of birth / Lieu de naissance", doc.place_of_birth)
+    fld(d, 60, 334, "Date of issue / Date de délivrance", human_date(doc.issue))
+    fld(d, 760, 334, "Authority / Autorité", doc.authority)
+    back = _card_specimen(back, 560)
+    band = back.crop((0, 600, CARD_W, CARD_H))
+    back.paste(Image.blend(band, Image.new("RGB", band.size, (252, 252, 250)), 0.82), (0, 600))
+    d = ImageDraw.Draw(back)
+    fm = font("mono", 70)
+    for k, line in enumerate(build_td1(doc.surname, doc.given, doc.number, "UTO", doc.dob, doc.sex, doc.expiry)):
+        d.text((70, 640 + k * 92), line, font=fm, fill=(18, 18, 22))
+
+    # Flatbed page: both sides on the glass
+    page = Image.new("RGB", (1800, 2300), (236, 236, 233))
+    mask = _rounded_mask(CARD_W, CARD_H, 46)
+    shadow = Image.new("RGB", (CARD_W, CARD_H), (205, 205, 200))
+    for img, (x, y) in ((front, (150, 120)), (back, (150, 1230))):
+        page.paste(shadow, (x + 5, y + 6), mask)
+        page.paste(img, (x, y), mask)
+    return page
+
+
+def render_driving_licence(doc: Doc) -> Image.Image:
+    """Front of an EU-format driving licence (numbered fields 1-9). It has no MRZ: the
+    licence number encodes surname, birth date, sex and initials plus a check digit."""
+    th = Theme("dl", (243, 238, 242), (190, 110, 150), (90, 120, 170), (150, 90, 140), (40, 46, 110),
+               (40, 46, 110), "UTOPIA", "DRIVING LICENCE")
+    portrait = load_portrait(doc.portrait)
+    card, d = _card_base(th, doc.seed, "UTOPIA  ·  DRIVING LICENCE", "PERMIS DE CONDUIRE  ·  FÜHRERSCHEIN")
+    px0, py0, pw, ph = 60, 190, 330, 424
+    card.paste(id_photo(portrait, pw, ph, warmth=0.03), (px0, py0))
+    d.rectangle([px0 - 1, py0 - 1, px0 + pw, py0 + ph], outline=(150, 156, 170), width=1)
+    num, txt = font("bold", 24), font("bold", 34)
+    rows = [
+        ("1.", doc.surname),
+        ("2.", doc.given),
+        ("3.", f"{doc.dob[8:10]}.{doc.dob[5:7]}.{doc.dob[0:4]}  {doc.place_of_birth}"),
+        ("4a.", f"{doc.issue[8:10]}.{doc.issue[5:7]}.{doc.issue[0:4]}"),
+        ("4b.", f"{doc.expiry[8:10]}.{doc.expiry[5:7]}.{doc.expiry[0:4]}"),
+        ("4c.", doc.authority),
+        ("5.", doc.number),
+        ("9.", "AM / A2 / B / BE"),
+    ]
+    y = 180
+    for label, value in rows:
+        d.text((440, y + 7), label, font=num, fill=th.header)
+        d.text((520, y), value, font=txt, fill=INK)
+        y += 72
+    d.text((60, 640), "7.", font=num, fill=th.header)
+    d.line([(110, 680), (390, 680)], fill=(120, 126, 140), width=1)
+    ov = Image.new("RGBA", card.size, (0, 0, 0, 0))
+    ov.alpha_composite(seal(170, th.ink3, "UTO"), (CARD_W - 250, CARD_H - 250))
+    card = Image.alpha_composite(card.convert("RGBA"), ov).convert("RGB")
+    card = _card_specimen(card, CARD_H)
+    # The scan is cropped to the card (with a thin margin of the scanner glass)
+    page = Image.new("RGB", (CARD_W + 40, CARD_H + 40), (236, 236, 233))
+    page.paste(card, (20, 20), _rounded_mask(CARD_W, CARD_H, 46))
+    return page
+
+
+def metadata_edit(scan: Image.Image) -> Image.Image:
+    """'Touch-up' in a photo editor: a global levels / contrast change, re-exported.
+    No splice, so ELA stays clean: only the file's metadata gives the edit away."""
+    img = ImageEnhance.Contrast(scan).enhance(1.06)
+    return ImageEnhance.Brightness(img).enhance(1.02)
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 CASES = [
     # file, selfie, expected, group, label, reason
     ("01_valid_india_passport.jpg", "01_selfie_valid.jpg", "REAL", "genuine", "Valid passport (India-style)",
-     "Valid MRZ, in date, no edits, face matches"),
+     "Valid TD3 MRZ, in date, no edits, face matches"),
     ("02_valid_uk_passport.jpg", "02_selfie_valid.jpg", "REAL", "genuine", "Valid passport (UK-style)",
-     "Valid MRZ, in date, no edits, face matches"),
-    ("03_valid_eu_passport.jpg", "03_selfie_valid.jpg", "REAL", "genuine", "Valid passport (EU-style)",
-     "Valid MRZ, in date, no edits, face matches"),
-    ("04_valid_travel_visa.jpg", "01_selfie_valid.jpg", "REAL", "genuine", "Valid travel visa (Schengen-style)",
-     "Valid MRV-A visa MRZ for the holder of #01"),
-    ("05_tampered_dob_passport.jpg", "02_selfie_valid.jpg", "FAKE", "threat", "Tampered date of birth",
+     "Valid TD3 MRZ, in date, no edits, face matches"),
+    ("03_valid_schengen_visa.jpg", "01_selfie_valid.jpg", "REAL", "genuine", "Valid Schengen-style visa",
+     "Valid MRV-A MRZ; visa number, type, entries and stay read; holder of #01"),
+    ("04_valid_national_id.jpg", "04_selfie_valid.jpg", "REAL", "genuine", "Valid national ID card (TD1)",
+     "Valid TD1 MRZ on the back, in date, face matches"),
+    ("05_valid_driving_license.jpg", "05_selfie_valid.jpg", "REAL", "genuine", "Valid driving licence",
+     "Licence number consistent with name, birth date and check digit; in date"),
+    ("06_tampered_dob_passport.jpg", "02_selfie_valid.jpg", "FAKE", "threat", "Tampered date of birth",
      "Birth year retyped 1985 -> 1988 without fixing the check digit"),
-    ("06_swapped_photo_passport.jpg", "06_selfie_holder.jpg", "FAKE", "threat", "Swapped photo",
+    ("07_swapped_photo_passport.jpg", "07_selfie_holder.jpg", "FAKE", "threat", "Swapped photo",
      "Another person's photo pasted over the portrait"),
-    ("07_forged_visa_stamp.jpg", "03_selfie_valid.jpg", "FAKE", "threat", "Forged entry stamp",
+    ("08_forged_visa_stamp.jpg", "04_selfie_valid.jpg", "FAKE", "threat", "Forged entry stamp",
      "Entry stamp spliced in from another image"),
-    ("08_blacklisted_interpol.jpg", "08_selfie_holder.jpg", "FAKE", "threat", "Watchlisted passport",
+    ("09_metadata_edited_passport.jpg", "02_selfie_valid.jpg", "FAKE", "threat", "Metadata shows photo editing",
+     "Scan re-exported from Adobe Photoshop after capture"),
+    ("10_blacklisted_passport.jpg", "10_selfie_holder.jpg", "FAKE", "threat", "Watchlisted passport",
      "Passport P89451203 is on the watchlist"),
-    ("09_expired_passport.jpg", "09_selfie_holder.jpg", "FAKE", "threat", "Expired passport",
+    ("11_expired_passport.jpg", "11_selfie_holder.jpg", "FAKE", "threat", "Expired passport",
      "Expired on 11 May 2022"),
-    ("10_duplicate_identity_passport.jpg", "01_selfie_valid.jpg", "FAKE", "threat", "Duplicate identity (run #1 first)",
+    ("12_duplicate_identity_passport.jpg", "01_selfie_valid.jpg", "FAKE", "threat", "Duplicate identity (run #01 first)",
      "Same face as #01 under another name and number"),
 ]
 
@@ -660,57 +843,68 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
         PORTRAIT_DIR = portraits_dir
     os.makedirs(out_dir, exist_ok=True)
     P = lambda name: os.path.join(out_dir, name)  # noqa: E731
+    F = {c[0][:2]: c[0] for c in CASES}
 
     docs = {
         "01": Doc("india", "SHARMA", "PRIYA ANJALI", "K4821739", "F", "1992-07-14", "2032-03-09", "2022-03-10",
                   "PUNE", "MUMBAI", "a", seed=101),
         "02": Doc("uk", "HARRINGTON", "JAMES EDWARD", "531947268", "M", "1985-11-23", "2033-06-18", "2023-06-19",
                   "LEEDS", "UTO PASSPORT OFFICE", "b", seed=202),
-        "03": Doc("eu", "BECKER", "LENA MARIE", "L7T9C2X58", "F", "1990-02-27", "2031-09-30", "2021-10-01",
-                  "BREMEN", "STADT BREMEN", "c", seed=303),
-        "04": Doc("visa", "SHARMA", "PRIYA ANJALI", "S00482617", "F", "1992-07-14", "2027-04-30", "2026-10-20",
+        "03": Doc("visa", "SHARMA", "PRIYA ANJALI", "S00482617", "F", "1992-07-14", "2027-04-30", "2026-10-20",
                   "", "NEW DELHI", "a", visa_from="2026-11-01", passport_ref="K4821739", seed=404),
-        "06": Doc("eu", "NOVAK", "ANA KATARINA", "E62018457", "F", "1994-05-08", "2032-01-12", "2022-01-13",
+        "eu_c": Doc("eu", "BECKER", "LENA MARIE", "L7T9C2X58", "F", "1990-02-27", "2031-09-30", "2021-10-01",
+                    "BREMEN", "STADT BREMEN", "c", seed=303),
+        "07": Doc("eu", "NOVAK", "ANA KATARINA", "E62018457", "F", "1994-05-08", "2032-01-12", "2022-01-13",
                   "LJUBLJANA", "UE LJUBLJANA", "d", seed=606),
-        "08": Doc("uk", "VOLKOV", "DMITRI ANTON", "P89451203", "M", "1979-11-02", "2030-05-19", "2020-05-20",
+        "10": Doc("uk", "VOLKOV", "DMITRI ANTON", "P89451203", "M", "1979-11-02", "2030-05-19", "2020-05-20",
                   "EASTGATE", "UTO PASSPORT OFFICE", "f", seed=808),
-        "09": Doc("eu", "HALVORSEN", "ERIK JOHAN", "U77103548", "M", "1983-04-17", "2022-05-11", "2012-05-12",
+        "11": Doc("eu", "HALVORSEN", "ERIK JOHAN", "U77103548", "M", "1983-04-17", "2022-05-11", "2012-05-12",
                   "BERGEN", "BERGEN POLICE", "g", seed=909),
-        "10": Doc("india", "MEHTA", "PRIYA SUNITA", "N55120984", "F", "1991-09-03", "2034-02-01", "2024-02-02",
+        "12": Doc("india", "MEHTA", "PRIYA SUNITA", "N55120984", "F", "1991-09-03", "2034-02-01", "2024-02-02",
                   "INDORE", "BHOPAL", "a", seed=1010),
     }
+    # Cards: the national ID belongs to the holder of the EU passport (same name and birth date)
+    id_card = Doc("eu", "BECKER", "LENA MARIE", "T4K7R2M95", "F", "1990-02-27", "2030-08-14", "2020-08-15",
+                  "BREMEN", "STADT BREMEN", "c", seed=414)
+    dl = Doc("eu", "OKAFOR", "DANIEL CHUKWU", "", "M", "1988-06-19", "2033-03-02", "2023-03-03",
+             "LAGOS", "UTO DVLA", "h", seed=515)
+    dl.number = licence_number(dl.surname, dl.given, dl.dob, dl.sex)
 
     scans: Dict[str, Image.Image] = {}
-    names = {"01": CASES[0][0], "02": CASES[1][0], "03": CASES[2][0], "04": CASES[3][0],
-             "08": CASES[7][0], "09": CASES[8][0], "10": CASES[9][0]}
     for key, doc in docs.items():
         page = scanner(render(doc), seed=doc.seed + 7)
-        if key in names:
-            save_scan(page, P(names[key]), seq=int(key))
-            scans[key] = reload(P(names[key]))
+        if key in F:
+            save_scan(page, P(F[key]), seq=int(key))
+            scans[key] = reload(P(F[key]))
         else:
             tmp = io.BytesIO()
             page.save(tmp, "JPEG", quality=SCAN_QUALITY, subsampling=SCAN_SUBSAMPLING)
             tmp.seek(0)
             scans[key] = Image.open(tmp).convert("RGB")
+    save_scan(scanner(render_id_card(id_card), seed=421), P(F["04"]), seq=4)
+    save_scan(scanner(render_driving_licence(dl), seed=522), P(F["05"]), seq=5)
 
-    # 05: DOB forged on the UK-style passport (1985 -> 1988)
-    save_edit(forge_dob(scans["02"], docs["02"], "1988-11-23", seed=55), P(CASES[4][0]), seq=2,
+    # 06: DOB forged on the UK-style passport (1985 -> 1988)
+    save_edit(forge_dob(scans["02"], docs["02"], "1988-11-23", seed=55), P(F["06"]), seq=2,
               software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:01 22:41:07")
-    # 06: photo swap on an EU-style passport (holder d, intruder e)
-    save_edit(swap_photo(scans["06"], docs["06"], load_portrait("e"), seed=66), P(CASES[5][0]), seq=6,
+    # 07: photo swap on an EU-style passport (holder d, intruder e)
+    save_edit(swap_photo(scans["07"], docs["07"], load_portrait("e"), seed=66), P(F["07"]), seq=7,
               software="GIMP 2.10.36", modified="2026:12:02 01:12:55")
-    # 07: spliced entry stamp on the EU-style passport #03
-    save_edit(forge_stamp(scans["03"], seed=77), P(CASES[6][0]), seq=3,
+    # 08: spliced entry stamp on the EU-style passport of the ID-card holder
+    save_edit(forge_stamp(scans["eu_c"], seed=77), P(F["08"]), seq=3,
               software="Canva", modified="2026:12:03 18:05:30")
+    # 09: the genuine UK-style scan "touched up" in Photoshop and re-exported
+    save_edit(metadata_edit(scans["02"]), P(F["09"]), seq=2,
+              software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:04 16:20:44")
 
     selfies = {
         "01_selfie_valid.jpg": ("a", 11, 1.08, (0.01, 0.02), 2.0, 1.05, 0.03),
         "02_selfie_valid.jpg": ("b", 22, 1.10, (-0.01, 0.01), -1.5, 0.96, 0.02),
-        "03_selfie_valid.jpg": ("c", 33, 1.06, (0.0, 0.02), 1.5, 1.04, -0.02),
-        "06_selfie_holder.jpg": ("d", 66, 1.09, (0.01, 0.01), -2.0, 1.02, 0.01),
-        "08_selfie_holder.jpg": ("f", 88, 1.07, (-0.01, 0.02), 1.0, 0.97, 0.03),
-        "09_selfie_holder.jpg": ("g", 99, 1.10, (0.0, 0.01), -1.0, 1.03, 0.0),
+        "04_selfie_valid.jpg": ("c", 33, 1.06, (0.0, 0.02), 1.5, 1.04, -0.02),
+        "05_selfie_valid.jpg": ("h", 55, 1.07, (0.01, 0.0), -1.0, 1.0, 0.02),
+        "07_selfie_holder.jpg": ("d", 66, 1.09, (0.01, 0.01), -2.0, 1.02, 0.01),
+        "10_selfie_holder.jpg": ("f", 88, 1.07, (-0.01, 0.02), 1.0, 0.97, 0.03),
+        "11_selfie_holder.jpg": ("g", 99, 1.10, (0.0, 0.01), -1.0, 1.03, 0.0),
     }
     for name, (key, seed, zoom, shift, angle, bright, warm) in selfies.items():
         live_selfie(load_portrait(key), seed, zoom, shift, angle, bright, warm).save(
@@ -725,7 +919,7 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate VeriBorder specimen test documents")
     parser.add_argument("--out", default=os.path.join(HERE, "sample_docs"), help="output folder")
-    parser.add_argument("--portraits", default=None, help="folder with person_a.png ... person_g.png")
+    parser.add_argument("--portraits", default=None, help="folder with person_a.png ... person_h.png")
     args = parser.parse_args()
     generate(args.out, args.portraits)
     print(f"[VeriBorder] Specimen samples written to {args.out}")

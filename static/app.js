@@ -109,6 +109,8 @@
   const faceName = $("face-name");
   const faceRemoveBtn = $("face-remove");
   const faceError = $("face-error");
+  const livePrompt = $("live-prompt");
+  const liveResult = $("live-result");
 
   const verifyBtn = $("verify-btn");
   const verifyHint = $("verify-hint");
@@ -124,7 +126,7 @@
 
   const state = {
     doc: null, docLabel: "", docUrl: null,
-    face: null, faceLabel: "", faceUrl: null, faceSource: null,
+    face: null, faceLabel: "", faceUrl: null, faceSource: null, liveness: null,
     mode: "webcam",
     stream: null,
     busy: false,
@@ -181,6 +183,8 @@
     if (state.faceUrl) URL.revokeObjectURL(state.faceUrl);
     state.face = blob;
     state.faceSource = source;
+    state.liveness = null;
+    showLiveness(null);
     state.faceLabel = label || blob.name || "face.jpg";
     state.faceUrl = URL.createObjectURL(blob);
     facePreviewImg.src = state.faceUrl;
@@ -194,6 +198,8 @@
     if (state.faceUrl) URL.revokeObjectURL(state.faceUrl);
     state.face = null;
     state.faceSource = null;
+    state.liveness = null;
+    showLiveness(null);
     state.faceLabel = "";
     state.faceUrl = null;
     facePreviewImg.removeAttribute("src");
@@ -336,13 +342,76 @@
     cameraActions.hidden = true;
   }
 
-  function capturePhoto() {
+  // ------------------------------------------------------------------ liveness (anti-spoofing)
+  // Two frames 1.2 s apart (plus a few in between) are compared in the face area. A live
+  // person who turns their head changes many pixels; a printed photo or a phone screen
+  // held still changes almost none. Thresholds: pixels whose brightness moved by more than
+  // LIVE_PIXEL_DELTA (0-255) after a light blur, as a share of the centre region.
+  const LIVE_PIXEL_DELTA = 18;
+  const LIVE_MIN_SHARE = 0.015;     // 1.5% of the face area must move
+  const LIVE_GAP_MS = 1200;
+
+  function grabSmallGray(w, h) {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.filter = "blur(1px)";
+    ctx.drawImage(video, 0, 0, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    const g = new Uint8ClampedArray(w * h);
+    for (let i = 0, j = 0; i < px.length; i += 4, j++) g[j] = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
+    return g;
+  }
+
+  function motionShare(a, b, w, h) {
+    // centre 60% x 80% of the frame, where the face is
+    const x0 = Math.floor(w * 0.2), x1 = Math.ceil(w * 0.8), y0 = Math.floor(h * 0.1), y1 = Math.ceil(h * 0.9);
+    let moved = 0, total = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = y * w + x;
+        if (Math.abs(a[i] - b[i]) > LIVE_PIXEL_DELTA) moved++;
+        total++;
+      }
+    }
+    return total ? moved / total : 0;
+  }
+
+  async function runLiveness() {
+    const w = 160, h = Math.max(1, Math.round(160 * video.videoHeight / video.videoWidth));
+    const first = grabSmallGray(w, h);
+    let peak = 0;
+    const steps = 6;
+    for (let k = 1; k <= steps; k++) {
+      await wait(LIVE_GAP_MS / steps);
+      peak = Math.max(peak, motionShare(first, grabSmallGray(w, h), w, h));
+    }
+    return { status: peak >= LIVE_MIN_SHARE ? "PASS" : "FAIL", motion: Math.round(peak * 10000) / 100,
+             threshold: LIVE_MIN_SHARE * 100, gap_ms: LIVE_GAP_MS };
+  }
+
+  async function capturePhoto() {
     const w = video.videoWidth;
     const h = video.videoHeight;
     if (!w || !h) {
       show(faceError, "The camera is not ready yet. Wait a second and try again.");
       return;
     }
+    const captureBtn = $("camera-capture");
+    if (captureBtn.disabled) return;
+    captureBtn.disabled = true;
+    hide(faceError);
+    livePrompt.hidden = false;
+    livePrompt.textContent = "Move your head slightly left or right…";
+    let live;
+    try {
+      live = await runLiveness();
+    } catch (_) {
+      live = { status: "ERROR", motion: 0 };
+    }
+    livePrompt.hidden = true;
+    captureBtn.disabled = false;
+    if (!video.videoWidth) return;   // camera was turned off meanwhile
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
@@ -354,7 +423,18 @@
       }
       stopCamera();
       setFace(blob, "webcam", "webcam-capture.jpg");
+      state.liveness = live;
+      showLiveness(live);
     }, "image/jpeg", 0.92);
+  }
+
+  function showLiveness(live) {
+    if (!live) { liveResult.hidden = true; return; }
+    liveResult.hidden = false;
+    liveResult.className = `live-result is-${live.status === "PASS" ? "pass" : "warn"}`;
+    liveResult.textContent = live.status === "PASS"
+      ? `Liveness passed: natural movement detected (${live.motion}% of the face area moved).`
+      : "Liveness / spoof warning: no movement detected. A printed photo or a screen may have been shown. Retake and move your head slightly.";
   }
 
   cameraStartBtn.addEventListener("click", startCamera);
@@ -505,6 +585,7 @@
     const form = new FormData();
     form.append("document_image", state.doc, state.docLabel || "document.jpg");
     form.append("live_selfie", state.face, state.faceLabel || "face.jpg");
+    if (state.faceSource === "webcam" && state.liveness) form.append("liveness", JSON.stringify(state.liveness));
 
     try {
       const res = await fetch("/api/screen", { method: "POST", body: form });
@@ -541,6 +622,10 @@
     date_of_birth: "date of birth",
     expiry_date: "expiry date",
     optional_data: "personal number",
+  };
+  const DOC_TYPE_LABELS = {
+    PASSPORT: "Passport (TD3)", VISA: "Visa (MRV-A)",
+    NATIONAL_ID: "National ID card (TD1)", DRIVING_LICENCE: "Driving licence",
   };
 
   function joinWords(list) {
@@ -613,8 +698,12 @@
       }
       case "EXIF_MODIFIED":
         return "The image file was modified after it was captured, according to its metadata.";
+      case "LICENCE_NUMBER_MISMATCH":
+        return "The driving licence number does not match the printed name and date of birth, or its check digit is wrong. This means the licence details were most likely altered.";
       case "VISA_NOT_YET_VALID":
         return `The visa is not valid for entry until ${fmtDate(((data.document || {}).visa || {}).valid_from)}.`;
+      case "LIVENESS_WARNING":
+        return "Liveness / spoof warning: the webcam saw no natural movement, so a printed photo or a phone screen may have been shown instead of a live person.";
       case "LOW_IMAGE_QUALITY":
         return flag.detail || "The photo is too blurry or dark for reliable verification. Please retake or upload a clearer, well-lit photo.";
       case "BIOMETRIC_ERROR":
@@ -649,6 +738,8 @@
       passes.push(doc.expiry_date
         ? `Every check digit in the machine-readable zone is valid, and the document is in date until ${fmtDate(doc.expiry_date)}.`
         : "Every check digit in the machine-readable zone is valid.");
+    } else if (doc.document_type === "DRIVING_LICENCE" && mrz.checksum_valid && !doc.is_expired) {
+      passes.push(`The licence number matches the printed name and date of birth, its check digit is valid, and the licence is in date until ${fmtDate(doc.expiry_date)}.`);
     }
     const clean = !ela.tampered && !ela.error;
     const unlisted = !watch.hit && Boolean(doc.doc_number);
@@ -722,6 +813,19 @@
     return el("figure", null, frame, el("figcaption", { text: caption }));
   }
 
+  function livenessValue(live) {
+    if (!live || live.status === "NOT_PERFORMED") return "Not performed (uploaded photo)";
+    if (live.status === "PASS") return el("span", null, statusText("Passed", "real"), ` · ${live.motion_percent}% of the face area moved in 1.2 s (${live.threshold_percent}% needed)`);
+    if (live.status === "FAIL") return el("span", null, statusText("Spoof warning", "fake"), ` · ${live.motion_percent}% of the face area moved (${live.threshold_percent}% needed)`);
+    return statusText("Invalid liveness data", "review");
+  }
+
+  function alignValue(al) {
+    if (!al) return "—";
+    if (al.applied) return el("span", null, statusText("Cropped and straightened", "real"), ` · document covered ${Math.round((al.coverage || 0) * 100)}% of the photo, tilt ${al.skew_degrees}°`);
+    return al.reason ? al.reason.charAt(0).toUpperCase() + al.reason.slice(1) : "Not needed";
+  }
+
   function metaValue(meta) {
     if (!meta || !meta.status) return "Not checked";
     const kind = meta.status === "CONSISTENT" ? "real" : meta.status === "NO METADATA" || meta.status === "UNREADABLE" ? "review" : "fake";
@@ -787,7 +891,11 @@
 
     // 1. Extracted data
     let checkDigits;
-    if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found", "review");
+    if (doc.document_type === "DRIVING_LICENCE") {
+      checkDigits = mrz.checksum_valid === true ? statusText("Licence number valid", "real")
+        : mrz.checksum_valid === false ? statusText("Licence number mismatch", "fake")
+        : statusText("Licence number not verified", "review");
+    } else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found", "review");
     else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
     else checkDigits = statusText("Mismatch", "fake");
 
@@ -795,19 +903,21 @@
       kvList([
         ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
         ["Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
-        ["Document type", doc.document_type === "VISA" ? "Visa (MRV-A)" : doc.document_type === "PASSPORT" ? "Passport (TD3)" : "—"],
+        ["Document type", DOC_TYPE_LABELS[doc.document_type] || "—"],
         ["Gender", doc.gender ? `${doc.gender}${doc.sex ? ` (${doc.sex})` : ""}` : "Not read"],
         ["Nationality", doc.nationality || "—"],
         ["Date of birth", fmtDate(doc.dob)],
         ["Expiry date", doc.is_expired
           ? el("span", null, `${fmtDate(doc.expiry_date)} `, statusText("(expired)", "fake"))
           : fmtDate(doc.expiry_date)],
-        ["MRZ check digits", checkDigits],
+        [doc.document_type === "DRIVING_LICENCE" ? "Licence number check" : "MRZ check digits", checkDigits],
+        ["Auto-alignment", alignValue(layers.alignment)],
         ["Reader", mrz.parser || "—"],
       ]),
     ];
     const details = mrz.checksum_details || {};
-    const checkNames = { ...FIELD_NAMES, composite: "overall" };
+    const checkNames = { ...FIELD_NAMES, composite: "overall", licence_check_digit: "licence check digit",
+      licence_holder_encoding: "name and birth date encoded in the licence number" };
     const checks = Object.keys(checkNames).filter((k) => details[k]);
     if (checks.length) {
       extracted.push(el("ul", { class: "check-list", style: "margin-top:12px" },
@@ -816,6 +926,13 @@
     }
     if (Array.isArray(mrz.mrz_lines) && mrz.mrz_lines.length) {
       extracted.push(el("pre", { class: "mrz-block", text: mrz.mrz_lines.join("\n") }));
+    }
+    const lic = doc.licence;
+    if (lic) {
+      extracted.push(el("h3", { class: "sub-h3", text: "Licence details" }), kvList([
+        ["Categories", lic.categories || "Not read"],
+        ["Issue date", fmtDate(lic.issue_date)],
+      ]));
     }
     const visa = doc.visa;
     if (visa && !visa.error) {
@@ -843,7 +960,8 @@
     sections.push(techSection("Image forensics (error level analysis)",
       el("div", { class: "figures" },
         figure(media.document_url, "Original document", "Uploaded document"),
-        figure(ela.heatmap_url || media.ela_heatmap_url, "Error level heatmap", "Error level analysis heatmap")),
+        figure(ela.heatmap_url || media.ela_heatmap_url, "Error level heatmap", "Error level analysis heatmap"),
+        media.aligned_url ? figure(media.aligned_url, "Straightened copy used for OCR and face match", "Auto-aligned document") : null),
       kvList([
         ["Result", elaStatus],
         ["Anomalous area", `${Number(ela.anomaly_percent || 0).toFixed(2)}% of textured blocks`],
@@ -875,6 +993,7 @@
       el("div", { style: "margin-top:14px" }, kvList([
         ["Document portrait", df.detected ? `Face detected${df.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
         ["Live photo", sf.detected ? `Face detected${sf.eye_aligned ? ", eyes aligned" : ""}` : "Not detected (fallback crop used)"],
+        ["Liveness", livenessValue(layers.liveness)],
         ["Method", bio.engine === "sface"
           ? "YuNet face detector + SFace 128-D face embedding (OpenCV DNN), cosine similarity"
           : "Haar cascade face detection + LBP texture and structure descriptor, cosine similarity"],
@@ -992,6 +1111,60 @@
       el("tbody", null, rows)));
   }
 
+  // Watchlist editing (officer actions). Removal uses a two-step confirm, never a browser dialog.
+  const wlForm = $("watchlist-form");
+  const wlError = $("wl-error");
+  const wlStatus = $("wl-status");
+  async function apiError(res, fallback) {
+    try { const j = await res.json(); if (j && j.detail) return typeof j.detail === "string" ? j.detail : fallback; } catch (_) { /* not JSON */ }
+    return fallback;
+  }
+  wlForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    hide(wlError);
+    const doc = $("wl-doc").value.toUpperCase().replace(/[\s<]/g, "");
+    const reason = $("wl-reason").value.trim();
+    if (!/^[A-Z0-9]{5,15}$/.test(doc)) { show(wlError, "Enter a document number of 5 to 15 letters or digits."); $("wl-doc").focus(); return; }
+    if (reason.length < 3) { show(wlError, "Enter a reason (at least 3 characters)."); $("wl-reason").focus(); return; }
+    const btn = $("wl-add");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/watchlist", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doc_number: doc, reason, alert_level: $("wl-level").value }) });
+      if (!res.ok) throw new Error(await apiError(res, "The entry could not be added."));
+      wlForm.reset();
+      wlStatus.textContent = `${doc} added. Any verification of this number now fails.`;
+      await loadWatchlist();
+    } catch (e) {
+      show(wlError, e.message || "The entry could not be added.");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("watchlist-body").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest(".wl-remove");
+    if (!btn) return;
+    const doc = btn.getAttribute("data-doc");
+    if (btn.dataset.armed !== "1") {
+      btn.dataset.armed = "1";
+      btn.textContent = "Confirm remove";
+      btn.classList.add("is-danger");
+      setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; btn.classList.remove("is-danger"); } }, 4000);
+      return;
+    }
+    hide(wlError);
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/watchlist/${encodeURIComponent(doc)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(await apiError(res, "The entry could not be removed."));
+      wlStatus.textContent = `${doc} removed from the watchlist.`;
+      await loadWatchlist();
+    } catch (e) {
+      show(wlError, e.message || "The entry could not be removed.");
+      btn.disabled = false;
+    }
+  });
+
   async function loadWatchlist() {
     const body = $("watchlist-body");
     body.replaceChildren(loadingNote("Loading…"));
@@ -1001,7 +1174,7 @@
       const data = await res.json();
       const entries = data.entries || [];
       if (!entries.length) { body.replaceChildren(loadingNote("The watchlist is empty.")); return; }
-      body.replaceChildren(table(["Document", "Name", "Nationality", "Reason", "Level", "Since"],
+      body.replaceChildren(table(["Document", "Name", "Nationality", "Reason", "Level", "Since", ""],
         entries.map((e) => {
           const level = String(e.alert_level || "").toUpperCase();
           const levelKind = level === "RED" ? "fake" : level === "ORANGE" || level === "AMBER" || level === "YELLOW" ? "review" : "muted";
@@ -1011,7 +1184,9 @@
             el("td", { class: "nowrap", text: e.nationality || "" }),
             el("td", { text: watchlistReason(e) }),
             el("td", null, el("span", { class: `tag is-${levelKind}`, text: level || "—" })),
-            el("td", { class: "nowrap", text: fmtDate(e.flagged_date) }));
+            el("td", { class: "nowrap", text: fmtDate(e.flagged_date) }),
+            el("td", { class: "nowrap" }, el("button", { type: "button", class: "textbtn wl-remove",
+              "data-doc": e.doc_number || "", "aria-label": `Remove ${e.doc_number || ""} from the watchlist`, text: "Remove" })));
         })));
     } catch (_) {
       body.replaceChildren(loadingNote("The watchlist could not be loaded. Try again."));

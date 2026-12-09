@@ -14,10 +14,12 @@ GET    /               identity verification web app (static/index.html)
 POST   /api/screen     run the 4-layer pipeline on document_image + live_selfie
 GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
-GET    /api/blacklist  active watchlist entries
+GET    /api/blacklist  active watchlist entries (alias: GET /api/watchlist)
+POST   /api/watchlist  add a document number + reason to the watchlist
+DELETE /api/watchlist/{doc_number}  remove a watchlist entry
 GET    /api/health     liveness probe
 GET    /api/report/{id} on-demand PDF report of a recent verification
-GET    /api/samples    the ten test cases (4 genuine, 6 threats) for the "Load Test Sample" menu
+GET    /api/samples    the twelve test cases (5 genuine, 7 threats) for the "Load Test Sample" menu
 GET    /samples/...    specimen test documents (generated at build, or on startup if missing)
 """
 
@@ -36,11 +38,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 
 import database
 import verifier
@@ -71,6 +74,7 @@ def _load_sample_cases() -> tuple:
 
 
 SAMPLE_CASES = _load_sample_cases()
+_DOC_TYPES = {"TD3": "PASSPORT", "MRV-A": "VISA", "TD1": "NATIONAL_ID", "DL": "DRIVING_LICENCE"}
 REQUIRED_SAMPLES = tuple(sorted({c["document"] for c in SAMPLE_CASES} | {c["selfie"] for c in SAMPLE_CASES}))
 
 try:  # return freed image buffers to the OS after each scan (glibc); keeps RSS low on 512 MB hosts
@@ -281,6 +285,31 @@ _REPORTS = _ReportCache()
 LOW_QUALITY_VERDICT = "CHECK AGAIN — LOW IMAGE QUALITY"
 
 
+LIVENESS_MIN_MOTION_PERCENT = 1.5
+
+
+def _parse_liveness(raw: Optional[str]) -> Dict[str, Any]:
+    """The webcam liveness result measured in the browser (frame motion over 1.2 s).
+    Uploaded photos carry none. Only a well-formed PASS / FAIL is accepted."""
+    import json
+
+    if not raw:
+        return {"status": "NOT_PERFORMED", "source": "upload"}
+    try:
+        data = json.loads(raw)
+        status = str(data.get("status", "")).upper()
+        motion = float(data.get("motion", 0.0))
+    except (ValueError, TypeError, AttributeError):
+        return {"status": "INVALID", "source": "webcam"}
+    if status not in ("PASS", "FAIL"):
+        return {"status": "INVALID", "source": "webcam"}
+    threshold = LIVENESS_MIN_MOTION_PERCENT   # the server's threshold, not the client's
+    if status == "PASS" and motion < threshold:
+        status = "FAIL"
+    return {"status": status, "source": "webcam", "motion_percent": round(max(0.0, min(motion, 100.0)), 2),
+            "threshold_percent": round(threshold, 2)}
+
+
 def _safe_quality(path: str, kind: str) -> Dict[str, Any]:
     try:
         return verifier.check_image_quality(path, kind)
@@ -327,9 +356,11 @@ def _low_quality_payload(scan_id: str, quality: Dict[str, Any], doc_path: str, s
 def screen(
     document_image: UploadFile = File(..., description="Passport / ID data page image"),
     live_selfie: UploadFile = File(..., description="Live webcam capture of the traveller"),
+    liveness: Optional[str] = Form(None, description="Browser liveness result (JSON) for webcam captures"),
 ) -> JSONResponse:
     """Run all four screening layers and log the decision to SQLite."""
     t0 = time.perf_counter()
+    live = _parse_liveness(liveness)
     scan_id = "SCN-" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:8].upper()
 
     doc_path = _save_upload(document_image, "document", scan_id)
@@ -337,10 +368,20 @@ def screen(
     ela_path = os.path.join(UPLOAD_DIR, f"{scan_id}_ela.jpg")
     timings: Dict[str, float] = {}
 
+    # Pre-processing - auto-crop + perspective straightening of a photographed document.
+    # OCR / MRZ / face matching read the straightened copy; ELA and EXIF keep the original.
+    t = time.perf_counter()
+    try:
+        alignment = verifier.auto_align_document(doc_path, os.path.join(UPLOAD_DIR, f"{scan_id}_aligned.jpg"))
+    except Exception as exc:  # noqa: BLE001 - alignment is best-effort
+        alignment = {"applied": False, "reason": f"alignment failed: {exc}", "path": doc_path}
+    read_path = alignment.get("path") or doc_path
+    timings["align_ms"] = round((time.perf_counter() - t) * 1000, 1)
+
     # Layer 0 - image quality gate. A blurry or badly lit photo cannot be judged
     # reliably, so it gets "CHECK AGAIN" instead of a possibly false "FAKE".
     t = time.perf_counter()
-    quality = {"document": _safe_quality(doc_path, "document"), "selfie": _safe_quality(selfie_path, "face")}
+    quality = {"document": _safe_quality(read_path, "document"), "selfie": _safe_quality(selfie_path, "face")}
     timings["quality_ms"] = round((time.perf_counter() - t) * 1000, 1)
     if not (quality["document"]["ok"] and quality["selfie"]["ok"]):
         payload = _low_quality_payload(scan_id, quality, doc_path, selfie_path, timings, t0)
@@ -364,7 +405,7 @@ def screen(
     # Layer 2 - MRZ OCR + checksums
     t = time.perf_counter()
     try:
-        mrz = verifier.extract_and_verify_mrz(doc_path)
+        mrz = verifier.extract_and_verify_mrz(read_path)
     except Exception as exc:  # noqa: BLE001
         mrz = {"mrz_found": False, "ocr_ok": False, "ocr_error": f"MRZ layer failed: {exc}",
                "checksum_errors": []}
@@ -373,7 +414,7 @@ def screen(
     # Layer 3 - Biometrics
     t = time.perf_counter()
     try:
-        bio = verifier.verify_biometric_face(doc_path, selfie_path)
+        bio = verifier.verify_biometric_face(read_path, selfie_path)
     except Exception as exc:  # noqa: BLE001
         bio = {"face_matched": False, "status": "ERROR", "similarity": 0.0, "confidence": 0.0,
                "face_signature": [], "error": f"Biometric layer failed: {exc}",
@@ -392,7 +433,7 @@ def screen(
     timings["database_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
     # Layer 4 - Verdict
-    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata)
+    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata, live)
     if bio.get("status") == "ERROR":
         risk["flags"].append({"code": "BIOMETRIC_ERROR", "severity": "HIGH", "title": "Biometric layer error",
                               "detail": bio.get("error"), "penalty": 0, "layer": "BIOMETRIC"})
@@ -425,6 +466,8 @@ def screen(
     details = mrz.get("checksum_details") or {}
     if "composite" in details:
         mrz_line = f"MRZ Composite Check: {'PASS' if details['composite'].get('valid') else 'FAIL'}"
+    elif mrz.get("document_type") == "DL" and details:
+        mrz_line = f"Licence Number Check: {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
     elif details:
         mrz_line = f"MRZ Check Digits ({mrz.get('mrz_type')}): {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
     else:
@@ -477,8 +520,9 @@ def screen(
             "nationality": mrz.get("nationality"),
             "sex": mrz.get("sex"),
             "gender": mrz.get("gender"),
-            "document_type": "VISA" if mrz.get("mrz_type") == "MRV-A" else ("PASSPORT" if mrz.get("mrz_type") == "TD3" else None),
+            "document_type": _DOC_TYPES.get(mrz.get("mrz_type") or mrz.get("document_type")),
             "visa": mrz.get("visa"),
+            "licence": mrz.get("licence"),
             "dob": mrz.get("dob"),
             "expiry_date": mrz.get("expiry_date"),
             "is_expired": mrz.get("is_expired"),
@@ -486,6 +530,8 @@ def screen(
         "layers": {
             "ela": ela_public,
             "metadata": metadata,
+            "alignment": {k: v for k, v in alignment.items() if k != "path"},
+            "liveness": live,
             "mrz": mrz_public,
             "biometric": bio_public,
             "watchlist": {"hit": blacklist_hit is not None, "record": blacklist_hit},
@@ -494,6 +540,7 @@ def screen(
         },
         "media": {
             "document_url": _public_url(doc_path),
+            "aligned_url": _public_url(read_path) if alignment.get("applied") else None,
             "selfie_url": _public_url(selfie_path),
             "ela_heatmap_url": ela_public["heatmap_url"],
         },
@@ -545,9 +592,53 @@ def clear_logs() -> Dict[str, Any]:
 
 
 @app.get("/api/blacklist")
+@app.get("/api/watchlist")
 def blacklist() -> Dict[str, Any]:
     entries = database.get_blacklist()
     return {"count": len(entries), "entries": entries}
+
+
+class WatchlistEntry(BaseModel):
+    doc_number: str = Field(..., description="Document number to flag (letters and digits)")
+    reason: str = Field(..., description="Why the document is flagged")
+    alert_level: str = Field("RED", description="RED, ORANGE or YELLOW")
+    holder_name: Optional[str] = None
+    nationality: Optional[str] = None
+
+
+_DOC_RE = re.compile(r"[A-Z0-9]{5,15}")
+
+
+def _clean_doc_number(raw: str) -> str:
+    doc = (raw or "").upper().replace(" ", "").replace("<", "")
+    if not _DOC_RE.fullmatch(doc):
+        raise HTTPException(status_code=422, detail="Document number must be 5 to 15 letters or digits.")
+    return doc
+
+
+@app.post("/api/watchlist", status_code=201)
+def watchlist_add(entry: WatchlistEntry) -> Dict[str, Any]:
+    """Officer action: flag a document number. Every later scan of it is rejected."""
+    doc = _clean_doc_number(entry.doc_number)
+    reason = " ".join((entry.reason or "").split())
+    if not 3 <= len(reason) <= 200:
+        raise HTTPException(status_code=422, detail="Reason must be 3 to 200 characters.")
+    level = (entry.alert_level or "RED").upper()
+    if level not in ("RED", "ORANGE", "YELLOW"):
+        raise HTTPException(status_code=422, detail="Alert level must be RED, ORANGE or YELLOW.")
+    name = " ".join((entry.holder_name or "").split())[:80] or None
+    nat = (entry.nationality or "").strip().upper()[:3] or None
+    record = database.add_blacklist_entry(doc, reason, level, name, nat)
+    return {"status": "added", "entry": record, "count": len(database.get_blacklist())}
+
+
+@app.delete("/api/watchlist/{doc_number}")
+def watchlist_remove(doc_number: str) -> Dict[str, Any]:
+    """Officer action: remove a document number from the watchlist."""
+    doc = _clean_doc_number(doc_number)
+    if not database.remove_blacklist_entry(doc):
+        raise HTTPException(status_code=404, detail=f"{doc} is not on the watchlist.")
+    return {"status": "removed", "doc_number": doc, "count": len(database.get_blacklist())}
 
 
 if __name__ == "__main__":

@@ -6,16 +6,17 @@ deep-learning frameworks (no TensorFlow / PyTorch / DeepFace; face matching uses
 
 | Layer | What it does |
 |---|---|
+| L0 Auto-alignment | The largest four-cornered document outline (Canny edges, then Otsu) is found and perspective-warped flat before OCR, MRZ and face reading, so a phone photo of a passport on a desk is read like a scan. When the page already fills the frame the original is used. ELA and EXIF always run on the original upload. |
 | L0 Image quality | Blur (Laplacian variance of the page, or of the detected face) and lighting (mean grey level, 45–235) are checked first. A blurry, motion-smeared, dark or glared photo returns **CHECK AGAIN — LOW IMAGE QUALITY** instead of a possibly false FAKE. |
 | L1 ELA forensics | Re-saves the document at JPEG Q90 and maps the luma compression error. Each 16×16 block's error is compared with blocks of similar edge density (robust median/MAD z-score); a connected cluster of outliers is a spliced region, and a large one (≥ 24 blocks) is a critical forgery alert. The peak/median 32×32 error ratio is reported. |
-| L1 Metadata (EXIF) | Pillow `getexif()` + embedded XMP: editing software in Software/CreatorTool (Photoshop, GIMP, Canva, Lightroom, …) and a modification time later than the capture time. Supporting evidence only (MEDIUM/LOW): missing EXIF is normal for webcams and scanners. |
-| L2 OCR + MRZ | Tesseract reads the TD3 passport or MRV-A visa MRZ (several binarisations, best check-digit score wins) and every ICAO 9303 7-3-1 check digit is recomputed. Gender comes from the MRZ sex field. For visas, the printed visa type, number of entries, duration of stay and validity window are read by label position and the entry status (valid / not yet valid / expired) is computed. Non-MRZ IDs use a regex fallback. |
-| L3 Biometrics | YuNet face detection + SFace 128-D face embedding (OpenCV DNN, models in `models/`), cosine similarity: ≥ 0.50 match, < 0.363 mismatch. Falls back to a Haar + LBP descriptor if the models are missing. |
+| L1 Metadata (EXIF) | Pillow `getexif()` + embedded XMP: editing software in Software/CreatorTool (Photoshop, GIMP, Canva, Lightroom, …) and a modification time later than the capture time. A file saved by editing software is a **critical METADATA TAMPER** alert (FAKE); a later modification time alone is LOW; missing EXIF is normal for webcams and scanners. |
+| L2 OCR + MRZ | Tesseract reads the TD3 passport, MRV-A visa or TD1 ID-card MRZ (several binarisations, best check-digit score wins) and every ICAO 9303 7-3-1 check digit is recomputed. Gender comes from the MRZ sex field. For visas, the printed visa type, number of entries, duration of stay and validity window are read by label position and the entry status (valid / not yet valid / expired) is computed. EU-format driving licences (numbered fields 1–9, no MRZ) are read by field number, and the 15-character licence number is checked: it must encode the printed surname, initials, birth date and sex (DVLA style) and end in a valid ICAO 7-3-1 check digit. Other IDs use a regex fallback. |
+| L3 Biometrics | YuNet face detection + SFace 128-D face embedding (OpenCV DNN, models in `models/`), cosine similarity: ≥ 0.50 match, < 0.363 mismatch. Falls back to a Haar + LBP descriptor if the models are missing. **Webcam liveness**: on Capture the user is asked to move their head slightly; the browser compares frames over 1.2 s and needs ≥ 1.5 % of the face area to change. A static frame (printed photo, screen) raises a HIGH *Liveness / Spoof Warning*. The server re-checks the reported motion against its own threshold. |
 | L4 Risk verdict | Combines all layers, the watchlist and the multiple-identity check into a 0–100 trust score and a verdict. |
 
 Verdicts: **REAL — IDENTITY VERIFIED** (API `CLEAR`: score ≥ 75, no critical flags), **CHECK AGAIN — MANUAL REVIEW
 REQUIRED** (API `FLAG`: 45–74), **FAKE — VERIFICATION FAILED** (API `REJECT`: < 45 or any critical alert: watchlist
-hit, MRZ forgery, large ELA splice, biometric mismatch, multiple identities, expired document).
+hit, MRZ forgery, large ELA splice, biometric mismatch, multiple identities, expired document, editing software in EXIF, inconsistent licence number).
 
 No verdict depends on a file name or a preset: the sample list only tells the UI which two files to upload.
 **Technical details → Live engine transparency** shows the raw figures behind each verdict, for example
@@ -23,14 +24,15 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
 
 ## Using the web app
 1. **Upload document**: drag and drop the passport or ID data page (or click to browse).
-2. **Face verification**: switch between **Use webcam** (live camera + Capture) and **Upload photo**.
+2. **Face verification**: switch between **Use webcam** (live camera + Capture, with a head-movement liveness check) and **Upload photo**.
 3. Press **Verify identity**. The result shows the verdict, two or three plain-English reasons, and a
    **Technical details & forensics** section (closed by default) with the extracted data, the original image next
    to its ELA heatmap, the face match percentage and the database checks.
-4. **Load test sample** (below the form) fills both steps with one of the ten specimen cases, grouped into
-   *Genuine Documents (4)* and *Threat & Forgery Cases (6)*.
+4. **Load test sample** (below the form) fills both steps with one of the twelve specimen cases, grouped into
+   *Genuine Documents (5)* and *Threat & Forgery Cases (7)*.
    **Download PDF Report** on the result saves a formal record (never downloaded automatically).
-   **Watchlist** and **History** in the header open the watchlist and the recent verifications.
+   **Watchlist** and **History** in the header open the watchlist and the recent verifications. Document numbers can be added to
+   and removed from the watchlist in its dialog.
 
 ## Project layout
 ```
@@ -66,18 +68,20 @@ Pick one from **Load test sample** in the app, or send them with curl.
 
 | # | Document | Selfie | Expected | Caught by |
 |---|---|---|---|---|
-| 01 | 01_valid_india_passport.jpg | 01_selfie_valid.jpg | REAL | |
-| 02 | 02_valid_uk_passport.jpg | 02_selfie_valid.jpg | REAL | |
-| 03 | 03_valid_eu_passport.jpg | 03_selfie_valid.jpg | REAL | |
-| 04 | 04_valid_travel_visa.jpg | 01_selfie_valid.jpg | REAL | MRV-A visa for the holder of #01 |
-| 05 | 05_tampered_dob_passport.jpg | 02_selfie_valid.jpg | FAKE | MRZ DOB + composite check digits, ELA |
-| 06 | 06_swapped_photo_passport.jpg | 06_selfie_holder.jpg | FAKE | Face mismatch, ELA |
-| 07 | 07_forged_visa_stamp.jpg | 03_selfie_valid.jpg | FAKE | ELA (spliced stamp) |
-| 08 | 08_blacklisted_interpol.jpg | 08_selfie_holder.jpg | FAKE | Watchlist (P89451203) |
-| 09 | 09_expired_passport.jpg | 09_selfie_holder.jpg | FAKE | Expired 2022-05-11 |
-| 10 | 10_duplicate_identity_passport.jpg | 01_selfie_valid.jpg | FAKE | Multiple identities: run #01 first |
+| 01 | 01_valid_india_passport.jpg | 01_selfie_valid.jpg | REAL | TD3 MRZ |
+| 02 | 02_valid_uk_passport.jpg | 02_selfie_valid.jpg | REAL | TD3 MRZ |
+| 03 | 03_valid_schengen_visa.jpg | 01_selfie_valid.jpg | REAL | MRV-A visa for the holder of #01 |
+| 04 | 04_valid_national_id.jpg | 04_selfie_valid.jpg | REAL | TD1 ID card (front + back), composite check digit |
+| 05 | 05_valid_driving_license.jpg | 05_selfie_valid.jpg | REAL | Licence number encoding + check digit |
+| 06 | 06_tampered_dob_passport.jpg | 02_selfie_valid.jpg | FAKE | MRZ DOB + composite check digits, ELA, EXIF |
+| 07 | 07_swapped_photo_passport.jpg | 07_selfie_holder.jpg | FAKE | Face mismatch, ELA, EXIF |
+| 08 | 08_forged_visa_stamp.jpg | 04_selfie_valid.jpg | FAKE | ELA (spliced stamp), EXIF |
+| 09 | 09_metadata_edited_passport.jpg | 02_selfie_valid.jpg | FAKE | Metadata tamper (Adobe Photoshop in EXIF) |
+| 10 | 10_blacklisted_passport.jpg | 10_selfie_holder.jpg | FAKE | Watchlist (P89451203) |
+| 11 | 11_expired_passport.jpg | 11_selfie_holder.jpg | FAKE | Expired 2022-05-11 |
+| 12 | 12_duplicate_identity_passport.jpg | 01_selfie_valid.jpg | FAKE | Multiple identities: run #01 first |
 
-Case 10 shows the same face as #01 under another name and number (N55120984), so it is only caught once #01
+Case 12 shows the same face as #01 under another name and number (N55120984), so it is only caught once #01
 has been verified on the server (history resets on every redeploy). A visa or second document of the *same*
 person (same date of birth and name) is not flagged.
 
@@ -102,12 +106,14 @@ curl -F document_image=@sample_docs/01_valid_india_passport.jpg \
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/` | Web app |
-| POST | `/api/screen` | `document_image` + `live_selfie` (multipart) → full JSON telemetry |
+| POST | `/api/screen` | `document_image` + `live_selfie` (multipart, optional `liveness` JSON from the webcam) → full JSON telemetry |
 | GET | `/api/logs` | Recent scans + counters (total, cleared, flagged, rejected) |
 | DELETE | `/api/logs` | Reset scan history |
-| GET | `/api/blacklist` | Watchlist entries |
+| GET | `/api/watchlist` | Watchlist entries (alias `/api/blacklist`) |
+| POST | `/api/watchlist` | Add an entry: JSON `{"doc_number", "reason", "alert_level": RED/ORANGE/YELLOW}` → 201 |
+| DELETE | `/api/watchlist/{doc_number}` | Remove an entry (404 if not listed) |
 | GET | `/api/report/{scan_id}` | On-demand PDF report (`VeriBorder_Report_<scan_id>.pdf`) of one of the last 60 verifications |
-| GET | `/api/samples` | The ten test cases and whether their files are ready |
+| GET | `/api/samples` | The twelve test cases and whether their files are ready |
 | GET | `/api/health` | Health probe (used by Render) |
 | GET | `/docs` | Interactive API docs |
 
@@ -130,3 +136,7 @@ which `onrender.com` provides.
 - ELA works on digitally edited JPEG files. Camera photos of a physical document weaken it.
 - SFace is a compact face-recognition model; it is good enough for a demo, not for border control.
 - Names, document numbers and watchlist entries are fictional, and the portraits are synthetic.
+- Liveness is measured in the browser from frame motion. It stops a held-up photo, but a determined attacker
+  could replay a video or fake the request; real systems use server-side challenge-response or depth sensing.
+- The watchlist API has no login: anyone with the link can add or remove entries, and changes reset on redeploy.
+- Any editor-tagged export (including a harmless Lightroom export) is treated as FAKE by design.

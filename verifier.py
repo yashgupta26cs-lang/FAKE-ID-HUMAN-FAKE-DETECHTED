@@ -116,6 +116,116 @@ def _load_bgr(image_path: str) -> np.ndarray:
 
 
 # =========================================================================== #
+# PRE-PROCESSING - AUTO-CROP + PERSPECTIVE STRAIGHTENING
+# =========================================================================== #
+ALIGN_MIN_AREA = 0.12        # document must cover at least 12% of the photo
+ALIGN_MAX_AREA = 0.92        # above this the document already fills the frame: keep the original
+ALIGN_WORK_SIDE = 1000       # contour search runs on a downscaled copy
+
+
+def _order_corners(pts: np.ndarray) -> np.ndarray:
+    """Return corners as top-left, top-right, bottom-right, bottom-left."""
+    pts = pts.reshape(4, 2).astype(np.float32)
+    s = pts.sum(axis=1)
+    d = np.diff(pts, axis=1).ravel()
+    return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
+
+
+def _find_document_quad(bgr: np.ndarray) -> Tuple[Optional[np.ndarray], float, str]:
+    """Largest convex 4-corner outline in the photo. Returns (quad, area ratio, note).
+    note is 'fills-frame' when only the image border itself was found and 'multiple'
+    when two separate documents of similar size lie on the page (e.g. both sides of
+    an ID card on one scan): cropping to one would lose the other."""
+    h, w = bgr.shape[:2]
+    scale = ALIGN_WORK_SIDE / float(max(h, w))
+    small = cv2.resize(bgr, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    gray = cv2.GaussianBlur(gray, (5, 5), 0)
+    frame_area = float(small.shape[0] * small.shape[1])
+    # Two edge maps: Canny catches printed card edges, Otsu catches a pale page on a dark desk
+    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    edges = cv2.dilate(cv2.Canny(gray, 40, 130), np.ones((3, 3), np.uint8), iterations=2)
+    found: List[Tuple[float, np.ndarray, str, Tuple[float, float]]] = []
+    for name, mask in (("canny", edges), ("otsu", otsu)):
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in sorted(contours, key=cv2.contourArea, reverse=True)[:6]:
+            area = cv2.contourArea(c)
+            ratio = area / frame_area
+            if ratio < ALIGN_MIN_AREA:
+                break
+            peri = cv2.arcLength(c, True)
+            quad = None
+            for eps in (0.015, 0.025, 0.04):
+                approx = cv2.approxPolyDP(c, eps * peri, True)
+                if len(approx) == 4 and cv2.isContourConvex(approx):
+                    quad = approx
+                    break
+            if quad is None:
+                rect = cv2.minAreaRect(c)
+                box_area = rect[1][0] * rect[1][1]
+                if box_area <= 0 or area / box_area < 0.88:     # not rectangular enough
+                    continue
+                quad = cv2.boxPoints(rect).reshape(4, 1, 2)
+            m = cv2.moments(c)
+            centre = (m["m10"] / max(m["m00"], 1e-6), m["m01"] / max(m["m00"], 1e-6))
+            found.append((ratio, quad.astype(np.float32) / scale, name, centre))
+    if not found:
+        return None, 0.0, "none"
+    inner = [f for f in found if f[0] <= 0.97]
+    if not inner:
+        return max(found, key=lambda f: f[0])[1], max(f[0] for f in found), "fills-frame"
+    best = max(inner, key=lambda f: f[0])
+    diag = float(np.hypot(*small.shape[:2]))
+    for other in inner:
+        if other is best or other[0] < best[0] * 0.5:
+            continue
+        if np.hypot(other[3][0] - best[3][0], other[3][1] - best[3][1]) > 0.2 * diag:
+            return best[1], best[0], "multiple"
+    return best[1], best[0], best[2]
+
+
+def auto_align_document(image_path: str, output_path: str) -> Dict[str, Any]:
+    """
+    Detect the document's outer boundary in a photo (e.g. a passport lying on a desk,
+    shot at an angle with a phone), then crop and perspective-warp it to a flat,
+    straight rectangle. A scan or photo where the document already fills the frame
+    is left untouched. Writes the image used by OCR / MRZ / face matching to
+    output_path and returns what was done. ELA and EXIF always use the original
+    upload, because warping would erase the compression and metadata evidence.
+    """
+    bgr = _load_bgr(image_path)
+    h, w = bgr.shape[:2]
+    info: Dict[str, Any] = {"applied": False, "reason": "", "coverage": None, "corners": None,
+                            "skew_degrees": None, "output_size": [w, h], "path": image_path}
+    quad, ratio, method = _find_document_quad(bgr)
+    info["coverage"] = round(ratio, 3) if quad is not None else None
+    if quad is None:
+        info["reason"] = "no document boundary found; original image used"
+        return info
+    if method == "multiple":
+        info["reason"] = "several documents on the page (e.g. both sides of a card); original image used"
+        return info
+    if method == "fills-frame" or ratio > ALIGN_MAX_AREA:
+        info["reason"] = "document already fills the frame; original image used"
+        return info
+    tl, tr, br, bl = _order_corners(quad)
+    out_w = int(round(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl))))
+    out_h = int(round(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr))))
+    if out_w < 300 or out_h < 200:
+        info["reason"] = "detected boundary too small; original image used"
+        return info
+    dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], dtype=np.float32)
+    matrix = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], dtype=np.float32), dst)
+    warped = cv2.warpPerspective(bgr, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    skew = float(np.degrees(np.arctan2(tr[1] - tl[1], tr[0] - tl[0])))
+    cv2.imwrite(output_path, warped, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    info.update({"applied": True, "reason": f"document boundary found ({method}); cropped and straightened",
+                 "corners": [[int(x), int(y)] for x, y in (tl, tr, br, bl)], "skew_degrees": round(skew, 1),
+                 "output_size": [out_w, out_h], "path": output_path})
+    return info
+
+
+# =========================================================================== #
 # LAYER 0 - IMAGE QUALITY PRE-CHECK
 # =========================================================================== #
 # Calibrated on the specimen scans and selfies (see README):
@@ -928,6 +1038,176 @@ def analyze_image_metadata(image_path: str) -> Dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------- #
+# TD1 (ID-card) MRZ: 3 lines x 30 characters
+# --------------------------------------------------------------------------- #
+def _to_digits(s: str) -> str:
+    return "".join(_DIGIT_FIX.get(c, c) if not c.isdigit() else c for c in s)
+
+
+def _to_alpha(s: str) -> str:
+    return "".join(_ALPHA_FIX.get(c, c) if c.isdigit() else c for c in s)
+
+
+def _find_td1_lines(text: str) -> Optional[Tuple[str, str, str]]:
+    """Locate the three 30-char TD1 lines in raw OCR output and repair fixed-type positions."""
+    raw = [_clean_mrz_line(l) for l in text.splitlines()]
+    cand = [l for l in raw if 22 <= len(l) <= 36]
+    for i in range(len(cand) - 2):
+        l1, l2, l3 = cand[i], cand[i + 1], cand[i + 2]
+        if l1[:1] not in ("I", "A", "C", "1") or sum(c.isdigit() for c in l2[:15]) < 10 or "<<" not in l3:
+            continue
+        l1, l2, l3 = (_fit_length(x, 30) for x in (l1, l2, l3))
+        l1 = _to_alpha(l1[0:5]).replace("1", "I") + l1[5:]
+        l1 = ("I" if l1[0] == "1" else l1[0]) + l1[1:]
+        l2 = (_to_digits(l2[0:7]) + _to_alpha(l2[7]) + _to_digits(l2[8:15]) + _to_alpha(l2[15:18])
+              + l2[18:29] + _to_digits(l2[29]))
+        l3 = _to_alpha(l3)
+        return l1, l2, l3
+    return None
+
+
+def _td1_check_details(l1: str, l2: str) -> Dict[str, Dict[str, Any]]:
+    comp_src = l1[5:30] + l2[0:7] + l2[8:15] + l2[18:29]
+    details = {
+        "document_number": {"field": l1[5:14], "found": l1[14], "expected": icao_check_digit(l1[5:14])},
+        "date_of_birth": {"field": l2[0:6], "found": l2[6], "expected": icao_check_digit(l2[0:6])},
+        "expiry_date": {"field": l2[8:14], "found": l2[14], "expected": icao_check_digit(l2[8:14])},
+        "composite": {"field": comp_src, "found": l2[29], "expected": icao_check_digit(comp_src)},
+    }
+    for v in details.values():
+        v["valid"] = v["found"] == v["expected"]
+    return details
+
+
+def _read_td1(bgr: np.ndarray, texts: List[str]) -> Optional[Tuple[str, str, str]]:
+    """Best TD1 read from the given OCR texts, re-reading the MRZ strip with other
+    binarisations until every check digit agrees (the TD3 multi-pass idea)."""
+    best, best_score = None, -1
+    for t in texts:
+        lines = _find_td1_lines(t or "")
+        if lines:
+            score = sum(v["valid"] for v in _td1_check_details(lines[0], lines[1]).values())
+            if score > best_score:
+                best, best_score = lines, score
+    if best is not None and best_score >= 4:
+        return best
+    for variant in _mrz_band_variants(bgr):
+        try:
+            t2 = pytesseract.image_to_string(variant, config=TESSERACT_MRZ_CONFIG)
+        except Exception:  # noqa: BLE001
+            continue
+        lines = _find_td1_lines(t2)
+        if lines:
+            score = sum(v["valid"] for v in _td1_check_details(lines[0], lines[1]).values())
+            if score > best_score:
+                best, best_score = lines, score
+            if score >= 4:
+                break
+    return best
+
+
+def _apply_td1(out: Dict[str, Any], l1: str, l2: str, l3: str) -> None:
+    details = _td1_check_details(l1, l2)
+    hash_failures = [k for k, v in details.items() if not v["valid"]]
+    name = l3.split("<<", 1)
+    out.update({
+        "mrz_found": True, "mrz_type": "TD1", "mrz_lines": [l1, l2, l3], "parser": "ICAO-9303-TD1",
+        "checksum_details": details,
+        "checksum_errors": [f"false {k.replace('_', ' ')} hash" for k in hash_failures],
+        "checksum_valid": not hash_failures,
+        "doc_number": l1[5:14].replace("<", ""),
+        "issuing_state": l1[2:5].replace("<", "") or None,
+        "document_type": l1[0:2].replace("<", ""),
+        "nationality": l2[15:18].replace("<", "") or None,
+        "sex": l2[7],
+        "surname": name[0].replace("<", " ").strip() or None,
+        "given_names": name[1].replace("<", " ").strip() if len(name) > 1 else None,
+    })
+    if hash_failures:
+        out["forgery_alert"] = ("FORGERY ALERT: MRZ Checksum Mismatch ("
+                                + ", ".join(k.replace("_", " ").upper() for k in hash_failures) + ")")
+    dob_d, exp_d = _yymmdd_to_date(l2[0:6], "dob"), _yymmdd_to_date(l2[8:14], "exp")
+    out["dob"] = dob_d.isoformat() if dob_d else None
+    out["expiry_date"] = exp_d.isoformat() if exp_d else None
+    if dob_d is None:
+        out["checksum_errors"].append("invalid date of birth")
+    if exp_d is None:
+        out["checksum_errors"].append("invalid expiry date")
+
+
+# --------------------------------------------------------------------------- #
+# Driving licence (EU numbered-field format, no MRZ)
+# --------------------------------------------------------------------------- #
+def licence_number_body(surname: str, given: str, dob: date, sex: str) -> str:
+    """Characters 1-14 of a Utopia licence number (DVLA-style): surname(5, 9-padded),
+    decade of birth, month (+50 for women), day, year digit, two initials, '9'."""
+    sur = "".join(ch for ch in surname.upper() if ch.isalpha())[:5].ljust(5, "9")
+    month = dob.month + (50 if sex == "F" else 0)
+    initials = "".join(p[0] for p in given.upper().split()[:2]).ljust(2, "9")
+    return f"{sur}{str(dob.year)[2]}{month:02d}{dob.day:02d}{str(dob.year)[3]}{initials}9"
+
+
+def _dl_date(s: str) -> Optional[date]:
+    m = re.search(r"(\d{2})[.\-/ ](\d{2})[.\-/ ](\d{4})", s or "")
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
+    """Read an EU-format driving licence (fields 1, 2, 3, 4a, 4b, 4c, 5, 9) and check that
+    the licence number encodes the printed surname, initials and birth date and carries a
+    valid ICAO 7-3-1 check digit. Returns None when the text is not a driving licence."""
+    up = (text or "").upper()
+    if not re.search(r"DRIVING\s*LICEN[CS]E|PERMIS\s*DE\s*CONDUIRE|F[UÜ]HRERSCHEIN", up):
+        return None
+    fields: Dict[str, str] = {}
+    for line in up.splitlines():
+        # Split on every field label so an empty field ("7.") cannot swallow the next one
+        parts = re.split(r"(?:(?<=\s)|^)(4[ABC]|[1-9])[.,](?=\s)", line)
+        for i in range(1, len(parts) - 1, 2):
+            val = parts[i + 1].strip()
+            if val:
+                fields.setdefault(parts[i], val)
+    surname = re.sub(r"[^A-Z' -]", "", fields.get("1", "")).strip() or None
+    given = re.sub(r"[^A-Z' -]", "", fields.get("2", "")).strip() or None
+    dob = _dl_date(fields.get("3", ""))
+    issue = _dl_date(fields.get("4A", ""))
+    expiry = _dl_date(fields.get("4B", ""))
+    number = re.sub(r"[^A-Z0-9]", "", fields.get("5", "").split(" ")[0]) or None
+    categories = fields.get("9")
+    if not expiry:   # OCR sometimes drops the "b"; the later of the two 4x dates is the expiry
+        dates = sorted(d for d in (_dl_date(v) for k, v in fields.items() if k.startswith("4")) if d)
+        expiry = dates[-1] if len(dates) >= 2 else expiry
+    details: Dict[str, Dict[str, Any]] = {}
+    sex = None
+    if number and len(number) == 15:
+        body = number[:14]
+        details["licence_check_digit"] = {"field": body, "found": number[14], "expected": icao_check_digit(body),
+                                          "valid": number[14] == icao_check_digit(body)}
+        try:
+            mm = int(_to_digits(number[6:8]))
+            sex = "F" if mm > 50 else "M"
+        except ValueError:
+            sex = None
+        if surname and given and dob and sex:
+            expected = licence_number_body(surname, given, dob, sex)
+            details["licence_holder_encoding"] = {"field": body, "found": body, "expected": expected,
+                                                  "valid": body == expected}
+    valid = bool(details) and all(v["valid"] for v in details.values())
+    return {
+        "doc_number": number, "surname": surname, "given_names": given,
+        "dob": dob.isoformat() if dob else None, "expiry_date": expiry.isoformat() if expiry else None,
+        "issue_date": issue.isoformat() if issue else None, "sex": sex, "categories": categories,
+        "document_type": "DL", "checksum_details": details, "checksum_valid": valid if details else None,
+        "fields": fields,
+    }
+
+
 def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
     """
     OCR the Machine Readable Zone and verify every ICAO 9303 check digit.
@@ -1072,10 +1352,25 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
         if exp_d is None:
             out["checksum_errors"].append("invalid expiry date")
     else:
-        parsed = _regex_fallback_parse(full_text or text)
-        out.update(parsed)
-        out["parser"] = "REGEX-FALLBACK"
-        out["mrz_found"] = False
+        # A driving licence has no MRZ, so skip the costly multi-pass TD1 read when the page says so
+        dl = parse_driving_licence(full_text or text)
+        td1 = _read_td1(bgr, [text, full_text]) if out["ocr_ok"] and not dl else None
+        if td1:
+            _apply_td1(out, *td1)
+        elif dl:
+            out.update({k: v for k, v in dl.items() if k not in ("fields",)})
+            out["licence"] = {"categories": dl.get("categories"), "issue_date": dl.get("issue_date"),
+                              "number_check": dl.get("checksum_valid")}
+            out["parser"] = "DL-NUMBERED-FIELDS"
+            out["mrz_found"] = False
+            if dl.get("checksum_valid") is False:
+                bad = [k.replace("_", " ").upper() for k, v in dl["checksum_details"].items() if not v["valid"]]
+                out["forgery_alert"] = f"FORGERY ALERT: Licence number inconsistent ({', '.join(bad)})"
+        else:
+            parsed = _regex_fallback_parse(full_text or text)
+            out.update(parsed)
+            out["parser"] = "REGEX-FALLBACK"
+            out["mrz_found"] = False
 
     if out["expiry_date"]:
         exp_d = date.fromisoformat(out["expiry_date"])
@@ -1398,6 +1693,7 @@ def compute_risk_verdict(
     blacklist_hit: Optional[Dict[str, Any]] = None,
     duplicate_hits: Optional[List[Dict[str, Any]]] = None,
     metadata: Optional[Dict[str, Any]] = None,
+    liveness: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Aggregate every layer into a 0-100 trust score, itemised flags and verdict.
@@ -1405,8 +1701,8 @@ def compute_risk_verdict(
       CLEAR  : score >= 75 and no CRITICAL flags
       FLAG   : score 45-74 (and no CRITICAL flags)
       REJECT : score < 45, or any blacklist / forgery / biometric-mismatch /
-               multiple-identity / expired-document alert, or a large localized
-               ELA splice (CRITICAL).
+               multiple-identity / expired-document alert, a large localized
+               ELA splice, or metadata naming a photo editor (CRITICAL).
                An expired travel document cannot cross a checkpoint.
     """
     flags: List[Dict[str, Any]] = []
@@ -1428,9 +1724,13 @@ def compute_risk_verdict(
     # is suspicious on an ID scan, but a stripped or missing EXIF block is normal.
     meta = metadata or {}
     if meta.get("editing_software"):
-        flags.append(_flag("EXIF_EDITING_SOFTWARE", "MEDIUM", "Edited with image software",
+        # An identity-document image must come straight from a scanner or camera; a file
+        # last saved by a photo editor is treated as metadata tampering.
+        flags.append(_flag("EXIF_EDITING_SOFTWARE", "CRITICAL", "METADATA TAMPER",
                            f"Image metadata names {', '.join(meta['editing_software'])}"
-                           f" ({meta.get('software') or meta.get('creator_tool') or 'software tag'}).", 10, "ELA"))
+                           f" ({meta.get('software') or meta.get('creator_tool') or 'software tag'})"
+                           + (f", saved {meta.get('modified')} after capture at {meta.get('created')}"
+                              if meta.get("timestamp_mismatch") else "") + ".", 35, "ELA"))
     elif meta.get("timestamp_mismatch"):
         flags.append(_flag("EXIF_MODIFIED", "LOW", "Modified after capture",
                            f"File was modified {meta.get('modified')} after capture at {meta.get('created')}.", 5, "ELA"))
@@ -1440,6 +1740,14 @@ def compute_risk_verdict(
         flags.append(_flag("VISA_NOT_YET_VALID", "MEDIUM", "Visa not yet valid",
                            f"The visa is only valid for entry from {visa.get('valid_from')}.", 20, "MRZ"))
 
+    live = liveness or {}
+    if live.get("status") in ("FAIL", "INVALID"):
+        flags.append(_flag("LIVENESS_WARNING", "HIGH", "LIVENESS / SPOOF WARNING",
+                           "No natural movement between webcam frames "
+                           f"({live.get('motion_percent', 0)}% of the face area moved, "
+                           f"{live.get('threshold_percent', 1.5)}% needed): possible printed photo or screen.",
+                           30, "BIOMETRIC"))
+
     # ---- Layer 2: MRZ ----
     if mrz.get("ocr_error") and not mrz.get("ocr_ok"):
         flags.append(_flag("OCR_FAILURE", "HIGH", "Document unreadable", mrz["ocr_error"], 30, "MRZ"))
@@ -1447,6 +1755,16 @@ def compute_risk_verdict(
         if mrz.get("checksum_valid") is False:
             flags.append(_flag("MRZ_CHECKSUM_FAILURE", "CRITICAL", "MRZ CHECKSUM FAILURE",
                                mrz.get("forgery_alert") or "FORGERY ALERT: MRZ Checksum Mismatch", 45, "MRZ"))
+    elif mrz.get("document_type") == "DL":
+        # Driving licences carry no MRZ; the licence number's own encoding and check digit are verified
+        if mrz.get("checksum_valid") is False:
+            flags.append(_flag("LICENCE_NUMBER_MISMATCH", "CRITICAL", "LICENCE NUMBER INCONSISTENT",
+                               mrz.get("forgery_alert") or "Licence number does not match the holder's details.",
+                               45, "MRZ"))
+        elif mrz.get("checksum_valid") is None:
+            flags.append(_flag("NO_MRZ", "MEDIUM", "Licence number not verifiable",
+                               "The licence number could not be read in full, so its check digit was not verified.",
+                               15, "MRZ"))
     else:
         if mrz.get("doc_number"):
             flags.append(_flag("NO_MRZ", "MEDIUM", "No machine-readable zone",

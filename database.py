@@ -136,6 +136,29 @@ def get_blacklist() -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def add_blacklist_entry(doc_number: str, reason: str, alert_level: str = "RED",
+                        holder_name: Optional[str] = None, nationality: Optional[str] = None) -> Dict[str, Any]:
+    """Insert or replace a watchlist entry (officer action from the UI). Returns the stored row."""
+    doc = _normalise_doc_number(doc_number)
+    record = (doc, (holder_name or "").strip().upper() or None, (nationality or "").strip().upper() or None,
+              reason.strip(), alert_level, datetime.now(timezone.utc).date().isoformat())
+    with _WRITE_LOCK, get_connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO blacklisted_docs "
+            "(doc_number, holder_name, nationality, reason, alert_level, flagged_date) VALUES (?, ?, ?, ?, ?, ?)",
+            record,
+        )
+    return check_blacklist(doc) or {}
+
+
+def remove_blacklist_entry(doc_number: str) -> bool:
+    """Delete a watchlist entry. Returns True when a row was removed."""
+    doc = _normalise_doc_number(doc_number)
+    with _WRITE_LOCK, get_connection() as conn:
+        cur = conn.execute("DELETE FROM blacklisted_docs WHERE UPPER(doc_number) = ?", (doc,))
+        return cur.rowcount > 0
+
+
 def _letters(name: str) -> str:
     return "".join(ch for ch in name.upper() if ch.isalpha())
 

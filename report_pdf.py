@@ -264,12 +264,23 @@ def build_report(payload: Dict[str, Any]) -> bytes:
     _rows(pdf, [
         ("Full name", (doc.get("full_name") or "Not read").title()),
         ("Document number", doc.get("doc_number") or "Not read"),
-        ("Document type", {"VISA": "Visa (MRV-A)", "PASSPORT": "Passport (TD3)"}.get(doc.get("document_type") or "", "-")),
+        ("Document type", {"VISA": "Visa (MRV-A)", "PASSPORT": "Passport (TD3)", "NATIONAL_ID": "National ID card (TD1)",
+                           "DRIVING_LICENCE": "Driving licence"}.get(doc.get("document_type") or "", "-")),
         ("Gender", f"{doc.get('gender')} ({doc.get('sex')})" if doc.get("gender") else "Not read"),
         ("Nationality", doc.get("nationality") or "-"),
         ("Date of birth", _date(doc.get("dob"))),
         ("Expiry date", _date(doc.get("expiry_date")) + (" (expired)" if doc.get("is_expired") else "")),
     ], mono_keys=("Document number",))
+
+    lic = doc.get("licence") or {}
+    if lic:
+        num = lic.get("number_check")
+        _section(pdf, "Licence details")
+        _rows(pdf, [
+            ("Categories", lic.get("categories") or "Not read"),
+            ("Issue date", _date(lic.get("issue_date"))),
+            ("Licence number check", "Valid" if num is True else "Mismatch" if num is False else "Not verified"),
+        ])
 
     visa = doc.get("visa") or {}
     if visa and not visa.get("error"):
@@ -319,8 +330,15 @@ def build_report(payload: Dict[str, Any]) -> bytes:
     _rows(pdf, [
         ("L1 ELA forensics", ela_text),
         ("L1 Metadata (EXIF)", meta_text),
+        ("Auto-alignment", ("Cropped and straightened (tilt "
+                            f"{(layers.get('alignment') or {}).get('skew_degrees')}°)") if (layers.get("alignment") or {}).get("applied")
+         else ((layers.get("alignment") or {}).get("reason") or "-")),
         ("L2 MRZ checksum", mrz_text),
         ("L3 Biometric match", bio_text),
+        ("L3 Liveness", {"PASS": "Passed", "FAIL": "SPOOF WARNING", "INVALID": "Invalid data"}.get(
+            (layers.get("liveness") or {}).get("status"), "Not performed (uploaded photo)")
+         + (f" · {(layers.get('liveness') or {}).get('motion_percent')}% motion"
+            if (layers.get("liveness") or {}).get("status") in ("PASS", "FAIL") else "")),
         ("L4 Watchlist", watch_text),
         ("L4 Duplicate identity", dup_text),
     ])

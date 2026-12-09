@@ -7,7 +7,7 @@
   <meta name="description" content="Verify a passport or ID: image forensics, MRZ check digits, face match and watchlist screening.">
   <meta name="theme-color" content="#070B14">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1L30 6v12c0 7.5-5.6 13-14 15C7.6 31 2 25.5 2 18V6z' fill='%230B1120' stroke='%2338BDF8' stroke-width='2'/%3E%3Cpath d='M7 17h18' stroke='%2338BDF8' stroke-width='2'/%3E%3Crect x='11' y='9' width='10' height='14' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=8">
+  <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
   <div class="symbol-field symbol-field-page" id="symbols-page" aria-hidden="true"></div>
@@ -96,6 +96,7 @@
             <div class="face-panel" id="panel-webcam" role="tabpanel" aria-labelledby="tab-webcam">
               <div class="camera" id="camera">
                 <video id="camera-video" playsinline muted hidden></video>
+                <p class="live-prompt" id="live-prompt" aria-live="assertive" hidden></p>
                 <div class="camera-idle" id="camera-idle">
                   <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
                   <p class="dz-title">Camera is off</p>
@@ -126,6 +127,7 @@
                 <button type="button" class="textbtn" id="face-remove">Remove</button>
               </figcaption>
             </figure>
+            <p class="live-result" id="live-result" aria-live="polite" hidden></p>
             <p class="field-error" id="face-error" role="alert" hidden></p>
           </div>
         </div>
@@ -195,6 +197,27 @@
     </div>
     <div class="modal-body">
       <p class="modal-sub">Document numbers flagged in the screening database. Any verification of these numbers fails.</p>
+      <form class="wl-form" id="watchlist-form" novalidate>
+        <div class="wl-field">
+          <label for="wl-doc">Document number</label>
+          <input id="wl-doc" name="doc_number" class="input mono" autocomplete="off" spellcheck="false" maxlength="15" placeholder="e.g. K4821739" required>
+        </div>
+        <div class="wl-field wl-grow">
+          <label for="wl-reason">Reason</label>
+          <input id="wl-reason" name="reason" class="input" autocomplete="off" maxlength="200" placeholder="e.g. Reported stolen" required>
+        </div>
+        <div class="wl-field">
+          <label for="wl-level">Level</label>
+          <select id="wl-level" name="alert_level">
+            <option value="RED">Red</option>
+            <option value="ORANGE">Orange</option>
+            <option value="YELLOW">Yellow</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm wl-add" id="wl-add">Add to watchlist</button>
+      </form>
+      <p class="field-error" id="wl-error" role="alert" hidden></p>
+      <p class="hint" id="wl-status" aria-live="polite"></p>
       <div id="watchlist-body"></div>
     </div>
   </dialog>
@@ -215,6 +238,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=8" defer></script>
+  <script src="/static/app.js?v=9" defer></script>
 </body>
 </html>

@@ -933,3 +933,24 @@ optgroup { font-weight: 700; color: #0F172A; }
   .result-actions { grid-template-columns: minmax(0, 1fr); }
 }
 .sub-h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text); }
+
+/* Watchlist editing */
+.wl-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 0 10px; padding: 12px; background: var(--subtle); border: 1px solid var(--line-strong); border-left: 3px solid #0F172A; }
+.wl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wl-field label { font-size: 12px; font-weight: 700; color: var(--text); }
+.wl-grow { flex: 1 1 200px; }
+.input { height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); font-size: 14px; min-width: 0; }
+.input.mono { width: 150px; text-transform: uppercase; }
+.input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; border-color: var(--primary); }
+.wl-add { flex: none; }
+#wl-status { margin-bottom: 10px; }
+#wl-status:empty { display: none; }
+@media (max-width: 560px) {
+  .wl-field, .wl-add, .input.mono { width: 100%; }
+}
+
+/* Liveness check */
+.live-prompt { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; z-index: 2; padding: 10px 12px; background: #070B14; color: #FFFFFF; border-left: 3px solid #38BDF8; font-weight: 700; font-size: 14px; }
+.live-result { margin-top: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600; border: 1px solid; }
+.live-result.is-pass { color: #065F46; background: var(--real-bg); border-color: var(--real); }
+.live-result.is-warn { color: #92400E; background: var(--review-bg); border-color: var(--review); }
