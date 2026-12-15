@@ -818,6 +818,10 @@
 
     const tech = $("tech");
     tech.open = false;
+    tech.ontoggle = () => {
+      if (!tech.open) return;
+      requestAnimationFrame(() => tech.querySelectorAll(".meter-fill[data-width]").forEach((m) => { m.style.width = m.dataset.width; }));
+    };
     $("tech-body").replaceChildren(...buildTechnical(data));
 
     workspace.hidden = true;
@@ -1056,7 +1060,7 @@
     const faceLabel = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
     const selfie = safeImageSrc(media.selfie_url) || safeImageSrc((data.proof || {}).selfie_face);
     const meter = el("div", { class: "meter", role: "img", "aria-label": `${sim}% match, ${need}% needed` },
-      el("div", { class: `meter-fill is-${faceKind}`, style: `width:${Math.max(0, Math.min(100, sim))}%` }),
+      el("div", { class: `meter-fill is-${faceKind}`, style: "width:0", "data-width": `${Math.max(0, Math.min(100, sim))}%` }),
       el("div", { class: "meter-mark", style: `left:calc(${need}% - 1px)` }));
     const df = bio.document_face || {};
     const sf = bio.selfie_face || {};
@@ -1327,10 +1331,68 @@
     }
   });
 
+  // ------------------------------------------------------------------ motion helpers
+  document.documentElement.classList.add("js");
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Fade cards in as they scroll into view (staggered within each view)
+  const revealObserver = "IntersectionObserver" in window && !reduceMotion
+    ? new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting) return;
+          e.target.classList.add("is-in");
+          revealObserver.unobserve(e.target);
+        });
+      }, { threshold: 0.12 })
+    : null;
+  function revealIn(root) {
+    const items = Array.from((root || document).querySelectorAll("[data-reveal]:not(.is-in)"));
+    items.forEach((node, i) => {
+      node.style.transitionDelay = `${Math.min(i, 8) * 60}ms`;
+      if (revealObserver) revealObserver.observe(node);
+      else node.classList.add("is-in");
+    });
+  }
+
+  // Count-up for the hero figures
+  function countUp(node) {
+    const target = Number(node.dataset.count);
+    const dec = Number(node.dataset.decimals || 0);
+    if (!Number.isFinite(target) || reduceMotion) return;
+    const t0 = performance.now();
+    const dur = 1100;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      node.textContent = (target * eased).toFixed(dec);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  document.querySelectorAll("[data-count]").forEach(countUp);
+
+  // Soft spotlight that follows the pointer on the portal cards
+  document.querySelectorAll(".portal-card").forEach((card) => {
+    card.addEventListener("pointermove", (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      card.style.setProperty("--my", `${e.clientY - r.top}px`);
+    });
+  });
+
   // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
   // Instant view switching: plain show/hide, no transitions. The hash keeps the back button working.
   const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
                   "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs" };
+  const navInk = $("nav-ink");
+  function moveInk() {
+    const cur = document.querySelector('.mainnav-link[aria-current="page"]');
+    if (!navInk || !cur) return;
+    navInk.style.width = `${cur.offsetWidth}px`;
+    navInk.style.transform = `translateX(${cur.offsetLeft}px)`;
+  }
+  window.addEventListener("resize", moveInk);
+
   function showView(name, push) {
     const key = VIEWS[name] ? name : "home";
     for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== key;
@@ -1340,6 +1402,8 @@
         else a.removeAttribute("aria-current");
       }
     });
+    moveInk();
+    revealIn($(VIEWS[key]));
     if (key !== "scanner") stopCamera();
     if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
     window.scrollTo(0, 0);
