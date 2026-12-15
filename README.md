@@ -22,8 +22,9 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
 **Technical details → Live engine transparency** shows the raw figures behind each verdict, for example
 `MRZ Composite Check: PASS · ELA Peak/Median Ratio: 3.16x · Biometric Cosine Sim: 0.94 · Watchlist Query: 0 hits`.
 
-## Demo Day build (v10)
-- **Portal**: top navigation *Home · Live Scanner · Where It's Used · How It Works · Uses & References*; opens on the Home page (no login), instant view switching, hash URLs (`/#scanner`). Strict design system: square corners everywhere, no decorative background art, no animations or sounds, one plain progress bar while a scan runs.
+## Demo Day build (v12 UI)
+- **Portal**: sticky top navigation *Home · Live Scanner · Where It's Used · How It Works · Uses & References*; opens on Home (no login), instant view switching, hash URLs (`/#scanner`). Home has a two-column hero with a clickable specimen result card (case 01, real figures) and four section cards. How It Works has an SVG pipeline, six stage cards and the confidence legend; Uses & References has four use cases and a references ledger. Design system: square corners everywhere, Inter + JetBrains Mono, dark `#090D16→#0F172A` header, `#F1F5F9` content, white cards with a soft shadow, cobalt `#2563EB` actions, 180 ms hover lifts only, no background art, no sounds, one real progress bar while a scan runs.
+- **Verdict banner tiers**: REAL with trust score 90–100 is *Certain Match* (emerald), REAL 75–89 *Confident Match* (teal-blue), CHECK AGAIN *Uncertain / Retake* (amber), FAKE *Mismatch / Forgery Alert* (crimson). The banner shows the numeric trust score; the result also has an Extracted Identity Fields table (ID masked with Privacy Shield) and a collapsible Technical Telemetry section.
 - **Speed (about 0.4–1.3 s per scan locally)**: every upload is decoded once and shrunk so its longest side is 1000 px (`cv2.INTER_AREA`) before alignment, quality, OCR and face matching. OCR is one Tesseract pass (`--oem 1 --psm 6`); only when an ICAO check digit fails is MRZ line 2 re-read once at its fixed glyph pitch. OCR runs in a worker thread in parallel with ELA and face matching. `GET /api/health` returns `{"status": "ok"}` and the Home page pings it on load to wake a sleeping Render instance.
 - **ELA keeps the original JPEG grid** for scans up to 4.2 MP (resampling would erase the compression evidence of a splice); larger phone photos are reduced to 1000 px inside the JPEG decoder. The heatmap shown in the UI is rendered at 640 px.
 - **Document mode**: *Passport (MRZ Check)* runs full ICAO 9303 math. *General Photo ID (DL / College ID / PAN)* never penalises a missing MRZ, reads Name, DOB, ID number (labelled numbers, PAN, Indian DL, Aadhaar-style, VTU USN) and Valid Thru from the printed card, and uses a calibrated "camera" ELA profile (stronger outliers, larger clusters, laminate glare ignored). An expired photo ID is CHECK AGAIN, not FAKE. A passport-mode upload without an MRZ is scored the same way.
@@ -33,14 +34,14 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
 
 ## Using the web app
 1. **Upload document**: drag and drop the passport or ID data page (or click to browse).
-2. **Face verification**: switch between **Use webcam** (live camera + Capture, with a head-movement liveness check) and **Upload photo**.
-3. Press **Verify identity**. The result shows the verdict, two or three plain-English reasons, and a
-   **Technical details & forensics** section (closed by default) with the extracted data, the original image next
-   to its ELA heatmap, the face match percentage and the database checks.
-4. **Load test sample** (below the form) fills both steps with one of the twelve specimen cases, grouped into
+2. **Live face**: switch between **Use Webcam** (live camera + Capture, with a head-movement liveness check) and **Upload Selfie**.
+3. Press **Verify Identity**. The result shows the verdict banner with its confidence tier and trust score, the face
+   match and tamper proof panels, the extracted identity fields, plain-English reasons, and a **Technical Telemetry**
+   section (closed by default) with the engine figures, ELA heatmap, face match meter and database checks.
+4. **Load Test Sample** (in the scanner control strip) fills both steps with one of the twelve specimen cases, grouped into
    *Genuine Documents (5)* and *Threat & Forgery Cases (7)*.
    **Download PDF Report** on the result saves a formal record (never downloaded automatically).
-   **Watchlist** and **History** in the header open the watchlist and the recent verifications. Document numbers can be added to
+   **Watchlist** and **Audit History** in the scanner control strip open the watchlist and the recent verifications. Document numbers can be added to
    and removed from the watchlist in its dialog.
 
 ## Project layout

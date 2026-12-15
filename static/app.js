@@ -90,6 +90,26 @@
               summary: "Some checks were not conclusive. A person should review this document before accepting it." },
   };
 
+  // Confidence tiers shown on the verdict banner (same bands as the How It Works legend).
+  // The tier follows the server verdict: CLEAR needs score >= 75 and no critical finding.
+  function verdictTier(data, kind) {
+    const score = Number(data.trust_score);
+    if (data.quality_gate) return { cls: "review", name: "Uncertain / Retake" };
+    if (kind === "fake") return { cls: "fake", name: "Mismatch / Forgery Alert" };
+    if (kind === "review") return { cls: "review", name: "Uncertain / Retake" };
+    if (Number.isFinite(score) && score >= 90) return { cls: "real", name: "Certain Match" };
+    return { cls: "confident", name: "Confident Match" };
+  }
+
+  // Face similarity badge: engine status decides pass or fail, the cosine score decides the band.
+  function faceTier(bio) {
+    const sim = pct(bio.similarity);
+    if (bio.status === "MATCH") return sim >= 90 ? { cls: "real", name: "Certain Match" } : { cls: "confident", name: "Confident Match" };
+    if (bio.status === "INCONCLUSIVE") return { cls: "review", name: "Uncertain / Retake" };
+    if (bio.status === "MISMATCH") return { cls: "fake", name: "Mismatch" };
+    return { cls: "review", name: "Not compared" };
+  }
+
   // ------------------------------------------------------------------ elements
   const workspace = $("workspace");
   const resultView = $("result");
@@ -534,7 +554,7 @@
       stopCamera();
       setMode("upload", true);
       setFace(selfieBlob, "sample", c.selfie);
-      sampleStatus.textContent = `Loaded “${c.label}”. Press Verify identity.`;
+      sampleStatus.textContent = `Loaded “${c.label}”. Press Verify Identity.`;
     } catch (_) {
       sampleStatus.textContent = "That sample could not be loaded. Try again.";
     } finally {
@@ -580,6 +600,10 @@
     $("mode-hint").textContent = state.docMode === "general"
       ? "General photo ID: reads Name, DOB, ID number and Valid Thru from the printed card. No MRZ needed."
       : "Passport: full ICAO 9303 MRZ check-digit math, expiry, forensics, face match and watchlist.";
+    const sub = $("doc-step-sub");
+    if (sub) sub.textContent = state.docMode === "general"
+      ? "Front of a driving licence, college ID, PAN or employee card"
+      : "Passport data page with the two MRZ lines visible";
   }
   modeButtons.forEach((b) => b.addEventListener("click", () => setDocMode(b.dataset.docMode)));
 
@@ -587,7 +611,7 @@
     state.privacy = Boolean(on);
     privacyToggle.setAttribute("aria-checked", state.privacy ? "true" : "false");
     privacyToggle.classList.toggle("is-on", state.privacy);
-    privacyLabel.textContent = state.privacy ? "Privacy Shield: ON (No-Save & ID Masking)" : "Privacy Shield: OFF (scan kept in history)";
+    privacyLabel.textContent = state.privacy ? "Privacy Shield: ON (Zero-Retention & ID Masking)" : "Privacy Shield: OFF (scan kept in Audit History)";
   }
   privacyToggle.addEventListener("click", () => setPrivacy(!state.privacy));
 
@@ -631,7 +655,7 @@
       clearTimeout(slow);
       stopScan();
       state.busy = false;
-      verifyBtn.textContent = "Verify identity";
+      verifyBtn.textContent = "Verify Identity";
       updateVerify();
     }
   }
@@ -791,8 +815,16 @@
     const kind = verdictKind(data.verdict_code || data.verdict);
     const v = VERDICTS[kind];
 
+    const tier = verdictTier(data, kind);
     const verdictBox = $("verdict");
-    verdictBox.className = `verdict is-${kind}`;
+    verdictBox.className = `verdict is-${tier.cls}`;
+    $("verdict-tier").textContent = tier.name;
+    const scoreBox = $("verdict-score");
+    const hasScore = data.trust_score !== null && data.trust_score !== undefined;
+    scoreBox.replaceChildren(
+      el("span", { class: "vs-num", text: hasScore ? String(Number(data.trust_score) || 0) : "—" }),
+      el("span", { class: "vs-of", text: "/100" }),
+      el("span", { class: "vs-cap", text: "Trust score" }));
     const iconBox = $("verdict-icon");
     iconBox.innerHTML = ICONS[v.icon];
     const lowQuality = Boolean(data.quality_gate);
@@ -804,14 +836,17 @@
     hide($("report-error"));
 
     const secs = Number(data.processing_time_ms) / 1000;
-    $("verdict-meta").textContent =
-      `Trust score ${data.trust_score === null || data.trust_score === undefined ? "—" : `${Number(data.trust_score) || 0}/100`} · Checked in ${Number.isFinite(secs) ? secs.toFixed(1) : "—"} s · Reference ${data.scan_id || "—"}`;
+    $("verdict-meta").replaceChildren(
+      "Checked in ", el("span", { class: "mono", text: `${Number.isFinite(secs) ? secs.toFixed(2) : "—"} s` }),
+      " · Mode ", el("strong", { text: data.doc_mode === "general" ? "General Photo ID" : "Passport (MRZ Check)" }),
+      " · Reference ", el("span", { class: "mono", text: data.scan_id || "—" }));
 
     const list = $("reasons");
     list.replaceChildren(...buildReasons(data).map((r) =>
       el("li", null, icon(r.kind, `reason-icon is-${r.kind}`), el("span", { text: r.text }))));
 
     $("proof").replaceChildren(...buildProof(data));
+    $("identity").replaceChildren(buildIdentity(data));
     const priv = $("privacy-note");
     if (data.privacy_mode) show(priv, "Privacy Shield was on: both images were processed in memory only, nothing personal was saved, and the ID number is masked.");
     else hide(priv);
@@ -846,19 +881,19 @@
     if (!data.quality_gate) {
       const sim = pct(bio.similarity);
       const need = pct(bio.threshold || 0.5);
-      const kind = bio.status === "MATCH" ? "real" : bio.status === "INCONCLUSIVE" ? "review" : "fake";
-      const label = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
+      const ft = faceTier(bio);
       out.push(el("section", { class: "proof-panel" },
-        el("h3", { class: "proof-title", text: "A · Biometric comparison" }),
+        el("h3", { class: "proof-title", text: "Biometric Face Match" }),
         el("div", { class: "proof-pair proof-faces" },
           el("figure", null, proofImg(proof.document_face, "Portrait cropped from the ID", "proof-face"), el("figcaption", { text: "ID portrait" })),
           el("figure", null, proofImg(proof.selfie_face || media.selfie_url, "Live capture or selfie", "proof-face"), el("figcaption", { text: "Live capture" }))),
-        el("p", { class: "proof-score" }, el("strong", { text: `${sim}% match` }), " ", statusText(label, kind),
-          el("span", { class: "hint", text: ` · ${need}% needed` }))));
+        el("p", { class: "proof-score" }, el("span", { class: `sim-badge is-${ft.cls}` },
+          el("b", { class: "mono", text: `${sim}%` }), ` ${ft.name}`),
+          el("span", { class: "hint", text: ` cosine similarity · ${need}% needed to pass` }))));
     }
     const regions = (ela.suspicious_regions || []).length;
     out.push(el("section", { class: "proof-panel" },
-      el("h3", { class: "proof-title", text: "B · Forensic inspection" }),
+      el("h3", { class: "proof-title", text: "Document Tamper Analysis" }),
       el("div", { class: "proof-pair" },
         el("figure", null, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"), el("figcaption", { text: "Uploaded document" })),
         el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis view", "proof-doc"), el("figcaption", { text: "ELA tamper analysis" }))),
@@ -868,6 +903,41 @@
           ? el("span", null, statusText(`${regions} edited ${regions === 1 ? "region" : "regions"} outlined`, "fake"), el("span", { class: "hint", text: " · localized compression anomalies" }))
           : el("span", null, statusText("Uniform baseline", "real"), el("span", { class: "hint", text: " · no localized compression anomalies" })))));
     return out;
+  }
+
+  // ------------------------------------------------------------------ extracted identity fields
+  // ID numbers arrive already masked from the server when Privacy Shield is on.
+  function buildIdentity(data) {
+    const layers = data.layers || {};
+    const mrz = layers.mrz || {};
+    const doc = data.document || {};
+    if (data.quality_gate) return el("p", { class: "hint", text: "Not read: the photo quality was too low for reliable text extraction." });
+    let checkDigits;
+    if (doc.document_type === "DRIVING_LICENCE") {
+      checkDigits = mrz.checksum_valid === true ? statusText("Licence number valid", "real")
+        : mrz.checksum_valid === false ? statusText("Licence number mismatch", "fake")
+        : statusText("Licence number not verified", "review");
+    } else if (!mrz.mrz_found && data.doc_mode === "general") checkDigits = statusText("Not applicable (general photo ID)", "real");
+    else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found (scored as general photo ID)", "review");
+    else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
+    else checkDigits = statusText("Mismatch", "fake");
+
+    return kvList([
+      ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
+      [data.doc_mode === "general" ? "ID number" : "Document number", el("span", null,
+        el("span", { class: "mono", text: doc.doc_number || "Not read" }),
+        data.privacy_mode && doc.doc_number ? el("span", { class: "mask-tag", text: "Masked" }) : null)],
+      ["Document type", DOC_TYPE_LABELS[doc.document_type] || "—"],
+      ["Scan mode", `${data.doc_mode === "general" ? "General Photo ID" : "Passport (MRZ Check)"} · Privacy Shield ${data.privacy_mode ? "ON" : "OFF"}`],
+      ["Gender", doc.gender ? `${doc.gender}${doc.sex ? ` (${doc.sex})` : ""}` : "Not read"],
+      ["Nationality", doc.nationality || "—"],
+      ["Date of birth", fmtDate(doc.dob)],
+      ["Expiry date", doc.is_expired
+        ? el("span", null, `${fmtDate(doc.expiry_date)} `, statusText("(expired)", "fake"))
+        : fmtDate(doc.expiry_date)],
+      [doc.document_type === "DRIVING_LICENCE" ? "Licence number check" : "MRZ check digits", checkDigits],
+      ["Auto-alignment", alignValue(layers.alignment)],
+    ]);
   }
 
   function kvList(rows) {
@@ -969,34 +1039,8 @@
         el("p", { class: "tech-note", text: "Computed live for this upload: ICAO 9303 check digits, 32×32 JPEG error energy vs the page median, face-embedding cosine similarity, and SQLite watchlist and identity queries." })));
     }
 
-    // 1. Extracted data
-    let checkDigits;
-    if (doc.document_type === "DRIVING_LICENCE") {
-      checkDigits = mrz.checksum_valid === true ? statusText("Licence number valid", "real")
-        : mrz.checksum_valid === false ? statusText("Licence number mismatch", "fake")
-        : statusText("Licence number not verified", "review");
-    } else if (!mrz.mrz_found && data.doc_mode === "general") checkDigits = statusText("Not applicable (general photo ID)", "real");
-    else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found (scored as general photo ID)", "review");
-    else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
-    else checkDigits = statusText("Mismatch", "fake");
-
-    const extracted = [
-      kvList([
-        ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
-        [data.doc_mode === "general" ? "ID number" : "Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
-        ["Document type", DOC_TYPE_LABELS[doc.document_type] || "—"],
-        ["Scan mode", `${data.doc_mode === "general" ? "General Photo ID" : "Passport (MRZ Check)"} · Privacy Shield ${data.privacy_mode ? "ON" : "OFF"}`],
-        ["Gender", doc.gender ? `${doc.gender}${doc.sex ? ` (${doc.sex})` : ""}` : "Not read"],
-        ["Nationality", doc.nationality || "—"],
-        ["Date of birth", fmtDate(doc.dob)],
-        ["Expiry date", doc.is_expired
-          ? el("span", null, `${fmtDate(doc.expiry_date)} `, statusText("(expired)", "fake"))
-          : fmtDate(doc.expiry_date)],
-        [doc.document_type === "DRIVING_LICENCE" ? "Licence number check" : "MRZ check digits", checkDigits],
-        ["Auto-alignment", alignValue(layers.alignment)],
-        ["Reader", mrz.parser || "—"],
-      ]),
-    ];
+    // 1. Check-digit detail (the identity fields themselves are in the result body)
+    const extracted = [];
     const details = mrz.checksum_details || {};
     const checkNames = { ...FIELD_NAMES, composite: "overall", licence_check_digit: "licence check digit",
       licence_holder_encoding: "name and birth date encoded in the licence number" };
@@ -1030,7 +1074,7 @@
           visa.printed_until_matches_mrz === false ? " · printed end date differs from the MRZ" : "")],
       ]));
     }
-    sections.push(techSection("Extracted data", ...extracted));
+    if (extracted.length) sections.push(techSection("Document reading detail", ...extracted));
 
     // 2. Image forensics
     const regions = (ela.suspicious_regions || []).length;
@@ -1331,67 +1375,10 @@
     }
   });
 
-  // ------------------------------------------------------------------ motion helpers
-  document.documentElement.classList.add("js");
-  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  // Fade cards in as they scroll into view (staggered within each view)
-  const revealObserver = "IntersectionObserver" in window && !reduceMotion
-    ? new IntersectionObserver((entries) => {
-        entries.forEach((e) => {
-          if (!e.isIntersecting) return;
-          e.target.classList.add("is-in");
-          revealObserver.unobserve(e.target);
-        });
-      }, { threshold: 0.12 })
-    : null;
-  function revealIn(root) {
-    const items = Array.from((root || document).querySelectorAll("[data-reveal]:not(.is-in)"));
-    items.forEach((node, i) => {
-      node.style.transitionDelay = `${Math.min(i, 8) * 60}ms`;
-      if (revealObserver) revealObserver.observe(node);
-      else node.classList.add("is-in");
-    });
-  }
-
-  // Count-up for the hero figures
-  function countUp(node) {
-    const target = Number(node.dataset.count);
-    const dec = Number(node.dataset.decimals || 0);
-    if (!Number.isFinite(target) || reduceMotion) return;
-    const t0 = performance.now();
-    const dur = 1100;
-    const step = (t) => {
-      const k = Math.min(1, (t - t0) / dur);
-      const eased = 1 - Math.pow(1 - k, 3);
-      node.textContent = (target * eased).toFixed(dec);
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-  document.querySelectorAll("[data-count]").forEach(countUp);
-
-  // Soft spotlight that follows the pointer on the portal cards
-  document.querySelectorAll(".portal-card").forEach((card) => {
-    card.addEventListener("pointermove", (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
-      card.style.setProperty("--my", `${e.clientY - r.top}px`);
-    });
-  });
-
   // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
   // Instant view switching: plain show/hide, no transitions. The hash keeps the back button working.
   const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
                   "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs" };
-  const navInk = $("nav-ink");
-  function moveInk() {
-    const cur = document.querySelector('.mainnav-link[aria-current="page"]');
-    if (!navInk || !cur) return;
-    navInk.style.width = `${cur.offsetWidth}px`;
-    navInk.style.transform = `translateX(${cur.offsetLeft}px)`;
-  }
-  window.addEventListener("resize", moveInk);
 
   function showView(name, push) {
     const key = VIEWS[name] ? name : "home";
@@ -1402,8 +1389,6 @@
         else a.removeAttribute("aria-current");
       }
     });
-    moveInk();
-    revealIn($(VIEWS[key]));
     if (key !== "scanner") stopCamera();
     if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
     window.scrollTo(0, 0);
