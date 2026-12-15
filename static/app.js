@@ -68,6 +68,12 @@
     return typeof u === "string" && /^\/(uploads|samples)\/[A-Za-z0-9._-]+$/.test(u) ? u : null;
   }
 
+  // Inline JPEG proof images returned by /api/screen (Privacy Shield scans never touch the disk)
+  function safeImageSrc(u) {
+    if (typeof u === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u)) return u;
+    return safeMediaUrl(u);
+  }
+
   function verdictKind(codeOrText) {
     const v = String(codeOrText || "").toUpperCase();
     if (v.startsWith("CLEAR")) return "real";
@@ -117,10 +123,11 @@
   const verifyError = $("verify-error");
 
   const workspaceCard = $("workspace-card");
-  const ticker = $("scan-ticker");
-  const tickerItems = Array.from(ticker.querySelectorAll("li"));
-  const statusPill = $("status-pill");
-  const statusPillText = statusPill.querySelector(".status-text-main");
+  const progress = $("scan-progress");
+  const progressBar = $("scan-progress-bar");
+  const privacyToggle = $("privacy-toggle");
+  const privacyLabel = $("privacy-label");
+  const modeButtons = Array.from(document.querySelectorAll("[data-doc-mode]"));
   const sampleSelect = $("sample-select");
   const sampleStatus = $("sample-status");
 
@@ -128,6 +135,8 @@
     doc: null, docLabel: "", docUrl: null,
     face: null, faceLabel: "", faceUrl: null, faceSource: null, liveness: null,
     mode: "webcam",
+    docMode: "passport",
+    privacy: true,
     stream: null,
     busy: false,
     samples: [],
@@ -447,7 +456,7 @@
     const ready = Boolean(state.doc && state.face);
     verifyBtn.disabled = !ready || state.busy;
     if (state.busy) return;
-    if (ready) verifyHint.textContent = "Ready. Verification takes a few seconds.";
+    if (ready) verifyHint.textContent = "Ready. Screening takes about 1.5 to 2 seconds.";
     else if (!state.doc && !state.face) verifyHint.textContent = "Add a document and a face photo to continue.";
     else if (!state.doc) verifyHint.textContent = "Add the document image to continue.";
     else verifyHint.textContent = "Add a face photo, from the webcam or a file, to continue.";
@@ -534,39 +543,53 @@
     }
   });
 
-  // ------------------------------------------------------------------ scan state (laser sweep + ticker)
-  let tickerTimer = null;
-
-  function setTickerStep(i) {
-    tickerItems.forEach((li, k) => {
-      li.classList.toggle("is-done", k < i);
-      li.classList.toggle("is-active", k === i);
-    });
-  }
+  // ------------------------------------------------------------------ scan state (one real progress bar)
+  // The bar fills while the request is in flight (asymptotically, since the server does not
+  // stream progress) and completes the moment the result arrives. No artificial delay.
+  let progressTimer = null;
 
   function startScan() {
     workspaceCard.classList.add("is-scanning");
-    statusPill.classList.add("is-busy");
-    statusPillText.textContent = "SCANNING";
-    ticker.hidden = false;
-    let step = 0;
-    setTickerStep(step);
-    tickerTimer = setInterval(() => {
-      if (step < tickerItems.length - 1) setTickerStep(++step);   // last step stays active until the result arrives
-    }, 1300);
+    progress.hidden = false;
+    let p = 4;
+    progressBar.style.width = `${p}%`;
+    progressTimer = setInterval(() => {
+      p += (92 - p) * 0.12;
+      progressBar.style.width = `${p.toFixed(1)}%`;
+    }, 120);
   }
 
   function stopScan() {
-    clearInterval(tickerTimer);
-    tickerTimer = null;
+    clearInterval(progressTimer);
+    progressTimer = null;
     workspaceCard.classList.remove("is-scanning");
-    statusPill.classList.remove("is-busy");
-    statusPillText.textContent = "SYSTEM READY";
-    ticker.hidden = true;
-    setTickerStep(-1);
+    progress.hidden = true;
+    progressBar.style.width = "0%";
   }
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ------------------------------------------------------------------ document mode + privacy shield
+  function setDocMode(mode) {
+    state.docMode = mode === "general" ? "general" : "passport";
+    modeButtons.forEach((b) => {
+      const on = b.dataset.docMode === state.docMode;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    $("mode-hint").textContent = state.docMode === "general"
+      ? "General photo ID: reads Name, DOB, ID number and Valid Thru from the printed card. No MRZ needed."
+      : "Passport: full ICAO 9303 MRZ check-digit math, expiry, forensics, face match and watchlist.";
+  }
+  modeButtons.forEach((b) => b.addEventListener("click", () => setDocMode(b.dataset.docMode)));
+
+  function setPrivacy(on) {
+    state.privacy = Boolean(on);
+    privacyToggle.setAttribute("aria-checked", state.privacy ? "true" : "false");
+    privacyToggle.classList.toggle("is-on", state.privacy);
+    privacyLabel.textContent = state.privacy ? "Privacy Shield: ON (No-Save & ID Masking)" : "Privacy Shield: OFF (scan kept in history)";
+  }
+  privacyToggle.addEventListener("click", () => setPrivacy(!state.privacy));
 
   // ------------------------------------------------------------------ verification
   async function verify() {
@@ -575,9 +598,8 @@
     hide(verifyError);
     verifyBtn.disabled = true;
     verifyBtn.textContent = "Verifying…";
-    verifyHint.textContent = "Running the 4-layer check on both images.";
+    verifyHint.textContent = "Screening document and biometric data...";
     startScan();
-    const started = performance.now();
     const slow = setTimeout(() => {
       verifyHint.textContent = "Still working. If the server was asleep it can take up to a minute to wake up.";
     }, 7000);
@@ -586,6 +608,8 @@
     form.append("document_image", state.doc, state.docLabel || "document.jpg");
     form.append("live_selfie", state.face, state.faceLabel || "face.jpg");
     if (state.faceSource === "webcam" && state.liveness) form.append("liveness", JSON.stringify(state.liveness));
+    form.append("doc_mode", state.docMode);
+    form.append("privacy_mode", state.privacy ? "true" : "false");
 
     try {
       const res = await fetch("/api/screen", { method: "POST", body: form });
@@ -595,9 +619,7 @@
         const detail = data && typeof data.detail === "string" ? data.detail : null;
         throw new Error(detail || `Verification failed (error ${res.status}). Try again.`);
       }
-      const elapsed = performance.now() - started;
-      if (elapsed < 1600) await wait(1600 - elapsed);   // let the sweep be seen on fast servers
-      setTickerStep(tickerItems.length);
+      progressBar.style.width = "100%";
       stopCamera();
       renderResult(data);
     } catch (err) {
@@ -625,7 +647,8 @@
   };
   const DOC_TYPE_LABELS = {
     PASSPORT: "Passport (TD3)", VISA: "Visa (MRV-A)",
-    NATIONAL_ID: "National ID card (TD1)", DRIVING_LICENCE: "Driving licence",
+    NATIONAL_ID: "National ID card (TD1)", DRIVING_LICENCE: "Driving licence", DL: "Driving licence",
+    PHOTO_ID: "Photo ID card", COLLEGE_ID: "College / student ID", PAN_CARD: "PAN card", EMPLOYEE_ID: "Employee ID",
   };
 
   function joinWords(list) {
@@ -669,6 +692,10 @@
         return "No machine-readable zone was found, so the printed details could not be cross-checked.";
       case "NO_DOC_NUMBER":
         return "No document number could be found on the image.";
+      case "ID_NUMBER_NOT_READ":
+        return "The printed ID number could not be read clearly, so it was not checked against the watchlist. The other checks still ran.";
+      case "EXPIRED_ID":
+        return `The card's validity date (${fmtDate(doc.expiry_date)}) has passed. It may be genuine but needs renewal, so a person should check it.`;
       case "EXPIRED_DOCUMENT":
         return `The document expired on ${fmtDate(doc.expiry_date)}, so it is no longer valid.`;
       case "EXPIRING_SOON":
@@ -740,6 +767,10 @@
         : "Every check digit in the machine-readable zone is valid.");
     } else if (doc.document_type === "DRIVING_LICENCE" && mrz.checksum_valid && !doc.is_expired) {
       passes.push(`The licence number matches the printed name and date of birth, its check digit is valid, and the licence is in date until ${fmtDate(doc.expiry_date)}.`);
+    } else if (!mrz.mrz_found && (mrz.fields_found || []).length) {
+      const names = { full_name: "name", surname: "name", dob: "date of birth", doc_number: "ID number", expiry_date: "valid-thru date" };
+      const got = Array.from(new Set((mrz.fields_found || []).map((f) => names[f]).filter(Boolean)));
+      passes.push(`The printed ${joinWords(got)} ${got.length > 1 ? "were" : "was"} read from the card${doc.expiry_date && !doc.is_expired ? `, which is valid until ${fmtDate(doc.expiry_date)}` : ""}. No machine-readable zone is needed for this type of ID.`);
     }
     const clean = !ela.tampered && !ela.error;
     const unlisted = !watch.hit && Boolean(doc.doc_number);
@@ -747,9 +778,9 @@
     else if (clean) passes.push("No signs of digital editing were found in the document image.");
     else if (unlisted) passes.push("The document number is not on the watchlist.");
 
-    const out = items.slice(0, 3);
+    const out = items.slice(0, 4);
     for (const p of passes) {
-      if (out.length >= 3) break;
+      if (out.length >= 4) break;
       out.push({ kind: "pass", text: p });
     }
     return out;
@@ -780,6 +811,11 @@
     list.replaceChildren(...buildReasons(data).map((r) =>
       el("li", null, icon(r.kind, `reason-icon is-${r.kind}`), el("span", { text: r.text }))));
 
+    $("proof").replaceChildren(...buildProof(data));
+    const priv = $("privacy-note");
+    if (data.privacy_mode) show(priv, "Privacy Shield was on: both images were processed in memory only, nothing personal was saved, and the ID number is masked.");
+    else hide(priv);
+
     const tech = $("tech");
     tech.open = false;
     $("tech-body").replaceChildren(...buildTechnical(data));
@@ -788,6 +824,46 @@
     resultView.hidden = false;
     window.scrollTo(0, 0);
     $("verdict-label").focus({ preventScroll: true });
+  }
+
+  // ------------------------------------------------------------------ side-by-side visual proof
+  function proofImg(src, alt, cls) {
+    const safe = safeImageSrc(src);
+    return safe ? el("img", { class: cls || "", src: safe, alt })
+                : el("div", { class: `proof-empty ${cls || ""}`, text: "Not available" });
+  }
+
+  function buildProof(data) {
+    const proof = data.proof || {};
+    const bio = (data.layers || {}).biometric || {};
+    const ela = (data.layers || {}).ela || {};
+    const media = data.media || {};
+    const out = [];
+    if (!data.quality_gate) {
+      const sim = pct(bio.similarity);
+      const need = pct(bio.threshold || 0.5);
+      const kind = bio.status === "MATCH" ? "real" : bio.status === "INCONCLUSIVE" ? "review" : "fake";
+      const label = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
+      out.push(el("section", { class: "proof-panel" },
+        el("h3", { class: "proof-title", text: "A · Biometric comparison" }),
+        el("div", { class: "proof-pair proof-faces" },
+          el("figure", null, proofImg(proof.document_face, "Portrait cropped from the ID", "proof-face"), el("figcaption", { text: "ID portrait" })),
+          el("figure", null, proofImg(proof.selfie_face || media.selfie_url, "Live capture or selfie", "proof-face"), el("figcaption", { text: "Live capture" }))),
+        el("p", { class: "proof-score" }, el("strong", { text: `${sim}% match` }), " ", statusText(label, kind),
+          el("span", { class: "hint", text: ` · ${need}% needed` }))));
+    }
+    const regions = (ela.suspicious_regions || []).length;
+    out.push(el("section", { class: "proof-panel" },
+      el("h3", { class: "proof-title", text: "B · Forensic inspection" }),
+      el("div", { class: "proof-pair" },
+        el("figure", null, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"), el("figcaption", { text: "Uploaded document" })),
+        el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis view", "proof-doc"), el("figcaption", { text: "ELA tamper analysis" }))),
+      el("p", { class: "proof-score" }, data.quality_gate
+        ? el("span", { class: "hint", text: "Forensics were skipped because the photo quality was too low." })
+        : ela.tampered
+          ? el("span", null, statusText(`${regions} edited ${regions === 1 ? "region" : "regions"} outlined`, "fake"), el("span", { class: "hint", text: " · localized compression anomalies" }))
+          : el("span", null, statusText("Uniform baseline", "real"), el("span", { class: "hint", text: " · no localized compression anomalies" })))));
+    return out;
   }
 
   function kvList(rows) {
@@ -807,7 +883,7 @@
   }
 
   function figure(url, caption, alt) {
-    const safe = safeMediaUrl(url);
+    const safe = safeImageSrc(url);
     const frame = el("div", { class: "frame" },
       safe ? el("img", { src: safe, alt, loading: "lazy" }) : el("span", { class: "frame-empty", text: "Not available" }));
     return el("figure", null, frame, el("figcaption", { text: caption }));
@@ -863,8 +939,8 @@
     if (data.quality_gate) {
       sections.push(qualitySection);
       sections.push(el("div", { class: "figures", style: "margin-top:16px" },
-        figure(media.document_url, "Document photo", "Uploaded document"),
-        figure(media.selfie_url, "Face photo", "Uploaded face photo")));
+        figure(media.document_url || (data.proof || {}).document, "Document photo", "Uploaded document"),
+        figure(media.selfie_url || (data.proof || {}).selfie_face, "Face photo", "Uploaded face photo")));
       return sections;
     }
 
@@ -895,15 +971,17 @@
       checkDigits = mrz.checksum_valid === true ? statusText("Licence number valid", "real")
         : mrz.checksum_valid === false ? statusText("Licence number mismatch", "fake")
         : statusText("Licence number not verified", "review");
-    } else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found", "review");
+    } else if (!mrz.mrz_found && data.doc_mode === "general") checkDigits = statusText("Not applicable (general photo ID)", "real");
+    else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found (scored as general photo ID)", "review");
     else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
     else checkDigits = statusText("Mismatch", "fake");
 
     const extracted = [
       kvList([
         ["Full name", doc.full_name ? titleCase(doc.full_name) : "Not read"],
-        ["Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
+        [data.doc_mode === "general" ? "ID number" : "Document number", el("span", { class: "mono", text: doc.doc_number || "Not read" })],
         ["Document type", DOC_TYPE_LABELS[doc.document_type] || "—"],
+        ["Scan mode", `${data.doc_mode === "general" ? "General Photo ID" : "Passport (MRZ Check)"} · Privacy Shield ${data.privacy_mode ? "ON" : "OFF"}`],
         ["Gender", doc.gender ? `${doc.gender}${doc.sex ? ` (${doc.sex})` : ""}` : "Not read"],
         ["Nationality", doc.nationality || "—"],
         ["Date of birth", fmtDate(doc.dob)],
@@ -959,8 +1037,8 @@
         : statusText("No edited regions detected", "real");
     sections.push(techSection("Image forensics (error level analysis)",
       el("div", { class: "figures" },
-        figure(media.document_url, "Original document", "Uploaded document"),
-        figure(ela.heatmap_url || media.ela_heatmap_url, "Error level heatmap", "Error level analysis heatmap"),
+        figure(media.document_url || (data.proof || {}).document, "Original document", "Uploaded document"),
+        figure(ela.heatmap_url || media.ela_heatmap_url || (data.proof || {}).ela, "Error level heatmap", "Error level analysis heatmap"),
         media.aligned_url ? figure(media.aligned_url, "Straightened copy used for OCR and face match", "Auto-aligned document") : null),
       kvList([
         ["Result", elaStatus],
@@ -976,7 +1054,7 @@
     const need = pct(bio.threshold || 0.5);
     const faceKind = bio.status === "MATCH" ? "real" : bio.status === "INCONCLUSIVE" ? "review" : "fake";
     const faceLabel = { MATCH: "Match", INCONCLUSIVE: "Inconclusive", MISMATCH: "No match", ERROR: "Error" }[bio.status] || "Unknown";
-    const selfie = safeMediaUrl(media.selfie_url);
+    const selfie = safeImageSrc(media.selfie_url) || safeImageSrc((data.proof || {}).selfie_face);
     const meter = el("div", { class: "meter", role: "img", "aria-label": `${sim}% match, ${need}% needed` },
       el("div", { class: `meter-fill is-${faceKind}`, style: `width:${Math.max(0, Math.min(100, sim))}%` }),
       el("div", { class: "meter-mark", style: `left:calc(${need}% - 1px)` }));
@@ -1028,7 +1106,7 @@
             el("td", { text: f.detail || f.title || "" }))))))
       : el("p", { class: "hint", text: "No findings. Every check passed." });
     const t = data.timings || {};
-    const timing = [["Forensics", t.ela_ms], ["MRZ", t.mrz_ms], ["Face", t.biometric_ms], ["Database", t.database_ms]]
+    const timing = [["Decode", t.decode_ms], ["Quality", t.quality_ms], ["Forensics", t.ela_ms], ["OCR", t.ocr_ms !== undefined ? t.ocr_ms : t.mrz_ms], ["Face", t.biometric_ms], ["Database", t.database_ms]]
       .filter(([, ms]) => ms !== undefined).map(([k, ms]) => `${k} ${Math.round(ms)} ms`).join(" · ");
     sections.push(techSection("All findings", findings,
       el("p", { class: "tech-note", text: timing ? `Timing: ${timing}.` : "" }),
@@ -1078,6 +1156,7 @@
     hide(verifyError);
     sampleStatus.textContent = "";
     $("tech-body").replaceChildren();
+    $("proof").replaceChildren();
     window.scrollTo(0, 0);
     docDrop.focus({ preventScroll: true });
   });
@@ -1213,7 +1292,7 @@
           const kind = verdictKind(s.verdict);
           return el("tr", null,
             el("td", { class: "nowrap", text: fmtDateTime(s.timestamp) }),
-            el("td", { text: s.holder_name ? titleCase(s.holder_name) : "Not read" }),
+            el("td", { text: s.holder_name ? titleCase(s.holder_name) : (s.doc_number ? "Not read" : "Not stored (Privacy Shield or unread)") }),
             el("td", { class: "nowrap mono", text: s.doc_number || "—" }),
             el("td", null, el("span", { class: `tag is-${kind}`, text: VERDICTS[kind].short })),
             el("td", { class: "nowrap", text: s.trust_score === null || s.trust_score === undefined ? "—" : `${Number(s.trust_score) || 0}/100` }));
@@ -1248,228 +1327,35 @@
     }
   });
 
-  // ------------------------------------------------------------------ hero circuit background
-  // Faint orthogonal traces, a few line icons (shield, fingerprint, passport grid)
-  // and slow pulse dots running along the traces. Opacity stays at 0.06-0.12.
-  function circuitBackground(canvas) {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let W = 0, H = 0, dpr = 1, traces = [], icons = [], pulses = [], raf = 0, last = 0;
-
-    let seed = 20261203;
-    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
-    const G = 28;   // grid step
-
-    function build() {
-      seed = 20261203;
-      traces = []; icons = []; pulses = [];
-      const cols = Math.ceil(W / G), rows = Math.ceil(H / G);
-      const n = Math.max(10, Math.round((W * H) / 26000));
-      for (let t = 0; t < n; t++) {
-        let x = Math.floor(rnd() * cols) * G, y = Math.floor(rnd() * rows) * G;
-        const pts = [[x, y]];
-        let horizontal = rnd() < 0.6;
-        const segs = 2 + Math.floor(rnd() * 3);
-        for (let k = 0; k < segs; k++) {
-          const len = (2 + Math.floor(rnd() * 6)) * G * (rnd() < 0.5 ? -1 : 1);
-          if (horizontal) x += len; else y += len;
-          if (k > 0 && rnd() < 0.5) {   // 45-degree jog, like a PCB trace
-            const d = G * (rnd() < 0.5 ? -1 : 1);
-            x += d; y += d;
-          }
-          pts.push([x, y]);
-          horizontal = !horizontal;
-        }
-        let total = 0;
-        const lens = [];
-        for (let k = 1; k < pts.length; k++) {
-          const l = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
-          lens.push(l); total += l;
-        }
-        traces.push({ pts, lens, total });
+  // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
+  // Instant view switching: plain show/hide, no transitions. The hash keeps the back button working.
+  const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
+                  "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs" };
+  function showView(name, push) {
+    const key = VIEWS[name] ? name : "home";
+    for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== key;
+    document.querySelectorAll("[data-view]").forEach((a) => {
+      if (a.classList.contains("mainnav-link")) {
+        if (a.dataset.view === key) a.setAttribute("aria-current", "page");
+        else a.removeAttribute("aria-current");
       }
-      const kinds = ["shield", "finger", "passport"];
-      const ni = Math.max(3, Math.round(W / 260));
-      for (let i = 0; i < ni; i++) {
-        icons.push({ kind: kinds[i % 3], x: 40 + rnd() * (W - 80), y: 30 + rnd() * (H - 60), s: 26 + rnd() * 16 });
-      }
-      for (let i = 0; i < Math.min(traces.length, 14); i++) {
-        pulses.push({ tr: traces[Math.floor(rnd() * traces.length)], d: rnd(), v: 0.018 + rnd() * 0.025 });
-      }
-    }
-
-    function pointAt(tr, f) {
-      let dist = f * tr.total;
-      for (let k = 0; k < tr.lens.length; k++) {
-        if (dist <= tr.lens[k]) {
-          const a = tr.pts[k], b = tr.pts[k + 1], u = tr.lens[k] ? dist / tr.lens[k] : 0;
-          return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-        }
-        dist -= tr.lens[k];
-      }
-      return tr.pts[tr.pts.length - 1];
-    }
-
-    function drawIcon(ic) {
-      const { x, y, s } = ic;
-      ctx.beginPath();
-      if (ic.kind === "shield") {
-        ctx.moveTo(x, y - s / 2); ctx.lineTo(x + s * 0.42, y - s * 0.32); ctx.lineTo(x + s * 0.42, y + s * 0.05);
-        ctx.quadraticCurveTo(x + s * 0.38, y + s * 0.38, x, y + s / 2);
-        ctx.quadraticCurveTo(x - s * 0.38, y + s * 0.38, x - s * 0.42, y + s * 0.05);
-        ctx.lineTo(x - s * 0.42, y - s * 0.32); ctx.closePath();
-        ctx.moveTo(x - s * 0.3, y); ctx.lineTo(x + s * 0.3, y);
-      } else if (ic.kind === "finger") {
-        for (let r = s * 0.12; r <= s * 0.5; r += s * 0.1) {
-          ctx.moveTo(x - r, y + s * 0.1); ctx.arc(x, y + s * 0.1, r, Math.PI, Math.PI * 1.95);
-        }
-      } else {
-        ctx.rect(x - s * 0.36, y - s / 2, s * 0.72, s);
-        ctx.rect(x - s * 0.24, y - s * 0.36, s * 0.22, s * 0.28);
-        for (let k = 0; k < 3; k++) { ctx.moveTo(x + s * 0.04, y - s * 0.3 + k * s * 0.1); ctx.lineTo(x + s * 0.26, y - s * 0.3 + k * s * 0.1); }
-        ctx.moveTo(x - s * 0.28, y + s * 0.28); ctx.lineTo(x + s * 0.28, y + s * 0.28);
-        ctx.moveTo(x - s * 0.28, y + s * 0.38); ctx.lineTo(x + s * 0.28, y + s * 0.38);
-      }
-      ctx.stroke();
-    }
-
-    function drawStatic() {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.10)";
-      for (const tr of traces) {
-        ctx.beginPath();
-        tr.pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-        ctx.stroke();
-        const [ex, ey] = tr.pts[tr.pts.length - 1];
-        ctx.strokeRect(ex - 2.5, ey - 2.5, 5, 5);   // pad at the end of each trace
-      }
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
-      ctx.lineWidth = 1.2;
-      icons.forEach(drawIcon);
-    }
-
-    function frame(t) {
-      raf = requestAnimationFrame(frame);
-      if (t - last < 33) return;   // ~30 fps is plenty for slow pulses
-      const dt = Math.min(0.1, (t - (last || t)) / 1000);
-      last = t;
-      drawStatic();
-      for (const p of pulses) {
-        p.d = (p.d + p.v * dt * (600 / Math.max(p.tr.total, 60))) % 1;
-        const [px, py] = pointAt(p.tr, p.d);
-        ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
-        ctx.fillRect(px - 4, py - 4, 8, 8);
-        ctx.fillStyle = "rgba(186, 230, 253, 0.12)";
-        ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
-      }
-    }
-
-    function resize() {
-      const r = canvas.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
-      canvas.width = W * dpr; canvas.height = H * dpr;
-      build();
-      drawStatic();
-    }
-
-    function run() {
-      cancelAnimationFrame(raf);
-      if (!reduce && !document.hidden) { last = 0; raf = requestAnimationFrame(frame); }
-    }
-
-    resize();
-    run();
-    let rt = null;
-    window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { resize(); run(); }, 150); });
-    document.addEventListener("visibilitychange", run);
-  }
-
-  try { circuitBackground($("circuit-bg")); } catch (_) { /* decorative only */ }
-
-  // ------------------------------------------------------------------ security symbols background
-  // Thin-stroke security icons and monospace MRZ / checksum glyphs, placed on a
-  // jittered grid (so they never clump) and drifting slowly with CSS.
-  const SYMBOL_ICONS = {
-    shield: '<path d="M12 2l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
-    fingerprint: '<path d="M6.5 17c1-2 1.5-4 1.5-6a4 4 0 018 0c0 3-.5 6-2 9"/><path d="M9.5 21c1.5-3 2.5-6 2.5-10"/><path d="M4 13c0-1 .1-2 .3-3A8 8 0 0120 11c0 2-.2 4-.6 6"/><path d="M3 7.5A10 10 0 0121 8"/>',
-    padlock: '<rect x="5" y="10.5" width="14" height="10"/><path d="M8 10.5V7a4 4 0 018 0v3.5"/><path d="M12 14.5v2.5"/>',
-    facescan: '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M12 7.5v9M7.5 12h9"/>',
-    passport: '<rect x="5" y="2.5" width="14" height="19"/><circle cx="12" cy="9.5" r="3"/><path d="M8 16h8M8 18.5h8"/>',
-    idcard: '<rect x="2.5" y="5" width="19" height="14"/><rect x="5" y="8" width="5" height="6"/><path d="M12.5 9h6M12.5 12h6M12.5 15h4"/>',
-    magnifier: '<rect x="3" y="2.5" width="11" height="14"/><path d="M5.5 6h6M5.5 9h4"/><circle cx="15" cy="15" r="4"/><path d="M18 18l3.5 3.5"/>',
-    key: '<circle cx="7.5" cy="12" r="3.5"/><path d="M11 12h10M17 12v3.5M20 12v2.5"/><rect x="19.5" y="3" width="2" height="2"/><path d="M20.5 5v3"/>',
-    badge: '<path d="M12 2.5l2.4 1.7 2.9-.1.9 2.8 2.4 1.7-.9 2.8.9 2.8-2.4 1.7-.9 2.8-2.9-.1L12 21.5l-2.4-1.7-2.9.1-.9-2.8-2.4-1.7.9-2.8-.9-2.8 2.4-1.7.9-2.8 2.9.1z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
-  };
-  const SYMBOL_GLYPHS = ["P<UTO<<<", "<<<900314", "ICAO-9303", "ELA", "SHA-256", "VERIFIED", "MOD-10", "[ + ]", "TD3", "<<<<<<<<"];
-
-  function symbolField(container, opts) {
-    if (!container) return;
-    let seed = opts.seed;
-    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
-    const iconKeys = Object.keys(SYMBOL_ICONS);
-
-    function build() {
-      seed = opts.seed;
-      const W = container.clientWidth || window.innerWidth;
-      const H = container.clientHeight || window.innerHeight;
-      const cell = W < 600 ? opts.cell * 0.8 : opts.cell;
-      const cols = Math.max(2, Math.round(W / cell));
-      const rows = Math.max(2, Math.round(H / cell));
-      const cw = W / cols, ch = H / rows;
-      const frag = document.createDocumentFragment();
-      let n = 0;
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          if (rnd() < opts.skip) continue;   // leave breathing room
-          const el = document.createElement("span");
-          el.className = "sym";
-          const isText = (n + r) % 3 === 2;
-          if (isText) {
-            el.classList.add("sym-text");
-            el.textContent = SYMBOL_GLYPHS[Math.floor(rnd() * SYMBOL_GLYPHS.length)];
-          } else {
-            const size = Math.round(opts.size[0] + rnd() * (opts.size[1] - opts.size[0]));
-            el.style.width = el.style.height = size + "px";
-            el.innerHTML = `<svg viewBox="0 0 24 24">${SYMBOL_ICONS[iconKeys[Math.floor(rnd() * iconKeys.length)]]}</svg>`;
-          }
-          el.style.left = Math.round(c * cw + rnd() * cw * 0.6) + "px";
-          el.style.top = Math.round(r * ch + rnd() * ch * 0.6) + "px";
-          el.style.setProperty("--sym-color", rnd() < 0.5 ? opts.colors[0] : opts.colors[1]);
-          el.style.setProperty("--sym-op", (opts.opacity[0] + rnd() * (opts.opacity[1] - opts.opacity[0])).toFixed(3));
-          el.style.setProperty("--dur", Math.round(20 + rnd() * 18) + "s");
-          el.style.setProperty("--delay", (-rnd() * 30).toFixed(1) + "s");
-          el.style.setProperty("--dx", Math.round((rnd() - 0.5) * 36) + "px");
-          el.style.setProperty("--dy", Math.round(14 + rnd() * 22) * (rnd() < 0.5 ? -1 : 1) + "px");
-          el.style.setProperty("--rot", Math.round((rnd() - 0.5) * 16) + "deg");
-          frag.append(el);
-          n++;
-        }
-      }
-      container.replaceChildren(frag);
-    }
-
-    build();
-    let t = null, lastW = window.innerWidth;
-    window.addEventListener("resize", () => {
-      if (Math.abs(window.innerWidth - lastW) < 40) return;   // ignore mobile URL-bar height changes
-      lastW = window.innerWidth;
-      clearTimeout(t);
-      t = setTimeout(build, 200);
     });
+    if (key !== "scanner") stopCamera();
+    if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
+    window.scrollTo(0, 0);
   }
-
-  try {
-    symbolField($("symbols-hero"), { seed: 9303, cell: 120, skip: 0.3, size: [26, 38],
-      colors: ["#93C5FD", "#FFFFFF"], opacity: [0.22, 0.30] });
-    symbolField($("symbols-page"), { seed: 256, cell: 130, skip: 0.25, size: [26, 38],
-      colors: ["#334155", "#1E3A8A"], opacity: [0.14, 0.20] });
-  } catch (_) { /* decorative only */ }
+  document.querySelectorAll("[data-view]").forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault();
+    showView(a.dataset.view, true);
+  }));
+  window.addEventListener("popstate", () => showView(location.hash.slice(1), false));
 
   // ------------------------------------------------------------------ start
+  // Silent wake-up ping: a sleeping Render instance starts while the visitor reads the home page.
+  fetch("/api/health", { cache: "no-store" }).catch(() => { /* offline: the scanner will report it */ });
+  showView(location.hash.slice(1) || "home", false);
+  setDocMode("passport");
+  setPrivacy(true);
   setMode("webcam", false);
   updateVerify();
   loadSampleList(0);

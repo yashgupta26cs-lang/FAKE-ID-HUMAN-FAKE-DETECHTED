@@ -3,188 +3,374 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VeriBorder — Identity &amp; Document Verification</title>
-  <meta name="description" content="Verify a passport or ID: image forensics, MRZ check digits, face match and watchlist screening.">
+  <title>VeriBorder AI — Identity &amp; Document Authentication System</title>
+  <meta name="description" content="Sub-second document forensics and biometric identity verification: image quality, OCR and ICAO MRZ validation, tamper forensics and live face match.">
   <meta name="theme-color" content="#070B14">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1L30 6v12c0 7.5-5.6 13-14 15C7.6 31 2 25.5 2 18V6z' fill='%230B1120' stroke='%2338BDF8' stroke-width='2'/%3E%3Cpath d='M7 17h18' stroke='%2338BDF8' stroke-width='2'/%3E%3Crect x='11' y='9' width='10' height='14' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23070B14'/%3E%3Crect x='7' y='7' width='18' height='18' fill='none' stroke='%232563EB' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=10">
 </head>
 <body>
-  <div class="symbol-field symbol-field-page" id="symbols-page" aria-hidden="true"></div>
-  <div class="hero" style="background-color:#070B14;color:#F8FAFC">
-    <div class="symbol-field symbol-field-hero" id="symbols-hero" aria-hidden="true"></div>
-    <canvas class="hero-canvas" id="circuit-bg" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0"></canvas>
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="brand" href="/" aria-label="VeriBorder home">
-          <svg class="brand-mark" viewBox="0 0 40 44" aria-hidden="true">
-            <path d="M20 1.5L37.5 7.5V22.5C37.5 32 30.5 39 20 42.5C9.5 39 2.5 32 2.5 22.5V7.5Z" fill="#0F1B33" stroke="#38BDF8" stroke-width="2"/>
-            <path d="M20 6.5L32.5 11V22.5C32.5 29.5 27.5 34.8 20 37.6C12.5 34.8 7.5 29.5 7.5 22.5V11Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1"/>
-            <rect x="13" y="13" width="14" height="17" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
-            <circle cx="20" cy="19" r="2.6" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
-            <path d="M15.8 27c.8-2.2 2.3-3.3 4.2-3.3s3.4 1.1 4.2 3.3" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
-            <path d="M9 21.5H31" stroke="#38BDF8" stroke-width="2"/>
-          </svg>
-          <span class="brand-name">VeriBorder</span>
-          <span class="brand-tag"><span class="brand-sep" aria-hidden="true">—</span> Identity &amp; Document Verification</span>
-        </a>
-        <div class="topbar-right">
-          <span class="status-pill" id="status-pill" title="Forensics · MRZ · Biometrics · Watchlist"><span class="status-dot" aria-hidden="true">●</span><span class="status-text-main">SYSTEM READY</span><span class="status-extra"> // 4-LAYER ENGINE</span></span>
-          <nav class="topnav" aria-label="Records">
-            <button type="button" class="navlink" data-open="watchlist-dialog">Watchlist</button>
-            <button type="button" class="navlink" data-open="history-dialog">History</button>
-          </nav>
-        </div>
+  <!-- ============================ TOP NAVIGATION ============================ -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#home" data-view="home" aria-label="VeriBorder AI home">
+        <span class="brand-mark" aria-hidden="true">VB</span>
+        <span class="brand-name">VeriBorder AI</span>
+      </a>
+      <nav class="mainnav" aria-label="Main">
+        <a class="mainnav-link" href="#home" data-view="home">Home</a>
+        <a class="mainnav-link" href="#scanner" data-view="scanner">Live Scanner</a>
+        <a class="mainnav-link" href="#where-used" data-view="where-used">Where It's Used</a>
+        <a class="mainnav-link" href="#how-it-works" data-view="how-it-works">How It Works</a>
+        <a class="mainnav-link" href="#uses-refs" data-view="uses-refs">Uses &amp; References</a>
+      </nav>
+      <div class="records" aria-label="Records">
+        <button type="button" class="navlink" data-open="watchlist-dialog">Watchlist</button>
+        <button type="button" class="navlink" data-open="history-dialog">History</button>
       </div>
-    </header>
-    <div class="hero-inner">
-      <p class="eyebrow">Document forensics · MRZ validation · Face match · Watchlist</p>
-      <h1 id="workspace-title">Verify an identity document</h1>
-      <p class="hero-sub">Upload the photo page of a passport or ID card and add a live photo of the holder. VeriBorder checks the image for edits, validates the machine-readable zone, compares both faces and screens the document against a watchlist.</p>
     </div>
+  </header>
+
+  <!-- ================================ HOME ================================= -->
+  <div class="view" id="view-home">
+    <section class="hero">
+      <div class="hero-inner">
+        <p class="eyebrow">Identity &amp; Document Authentication System</p>
+        <h1>Sub-Second Document Forensics &amp; Biometric Identity Verification</h1>
+        <p class="hero-sub">VeriBorder AI screens travel documents and government photo IDs across image quality, optical text validation, pixel-level tamper forensics, and live facial biometrics—delivering clear, auditable verdicts in roughly 1.5–2 seconds.</p>
+        <a class="btn btn-primary btn-lg" href="#scanner" data-view="scanner">Open Live Scanner -&gt;</a>
+      </div>
+    </section>
+    <main class="page">
+      <div class="portal-grid">
+        <a class="portal-card" href="#scanner" data-view="scanner">
+          <span class="portal-num">01</span>
+          <h2>Look at AI (Live Scanner)</h2>
+          <p>Launch the interactive document screening and webcam / selfie verification console.</p>
+          <span class="portal-go">Open scanner -&gt;</span>
+        </a>
+        <a class="portal-card" href="#where-used" data-view="where-used">
+          <span class="portal-num">02</span>
+          <h2>Where Are These Systems Used?</h2>
+          <p>Real-world deployments: airport e-gates, regulated bank onboarding and international border checkpoints.</p>
+          <span class="portal-go">See deployments -&gt;</span>
+        </a>
+        <a class="portal-card" href="#how-it-works" data-view="how-it-works">
+          <span class="portal-num">03</span>
+          <h2>How Does It Work?</h2>
+          <p>The six-stage screening pipeline as a flowchart, with a plain-English explanation of every stage.</p>
+          <span class="portal-go">View pipeline -&gt;</span>
+        </a>
+        <a class="portal-card" href="#uses-refs" data-view="uses-refs">
+          <span class="portal-num">04</span>
+          <h2>Uses, Impact &amp; References</h2>
+          <p>Operational benefits and the technical and regulatory standards the system is built on.</p>
+          <span class="portal-go">Read references -&gt;</span>
+        </a>
+      </div>
+    </main>
   </div>
 
-  <main class="page">
-    <!-- ============================ WORKSPACE ============================ -->
-    <section id="workspace" aria-label="Verification workspace">
-      <div class="card workspace-card" id="workspace-card">
-        <div class="steps">
-          <!-- Step 1: document -->
-          <div class="step" id="step-document">
-            <div class="step-head">
-              <span class="step-num" aria-hidden="true">1</span>
-              <div>
-                <h2>Upload document</h2>
-                <p>Passport or ID data page</p>
-              </div>
-            </div>
+  <!-- ============================= LIVE SCANNER ============================ -->
+  <div class="view" id="view-scanner" hidden>
+    <section class="page-head">
+      <div class="page-head-inner">
+        <p class="eyebrow">Live Scanner</p>
+        <h1 id="workspace-title">Screen a document and its holder</h1>
+        <p class="page-head-sub">Upload the photo page of a passport or a photo ID, add a live capture of the holder, and get a verdict with the evidence behind it.</p>
+      </div>
+    </section>
 
-            <div class="dropzone dropzone-doc" id="doc-drop" role="button" tabindex="0"
-                 aria-describedby="doc-drop-hint" aria-label="Upload document image">
-              <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 15v5h16v-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-              <p class="dz-title">Drag &amp; drop the document here</p>
-              <p class="dz-sub">or <span class="dz-link">browse files</span></p>
-              <p class="dz-hint" id="doc-drop-hint">JPG, PNG or WEBP · up to 12 MB</p>
+    <main class="page">
+      <!-- ============================ WORKSPACE ============================ -->
+      <section id="workspace" aria-label="Verification workspace">
+        <div class="toolbar card">
+          <div class="toolbar-group">
+            <span class="toolbar-label" id="mode-label">Document type</span>
+            <div class="modebar" role="group" aria-labelledby="mode-label">
+              <button type="button" class="mode-btn is-active" data-doc-mode="passport" aria-pressed="true">Passport (MRZ Check)</button>
+              <button type="button" class="mode-btn" data-doc-mode="general" aria-pressed="false">General Photo ID (DL / College ID / PAN)</button>
             </div>
-            <input type="file" id="doc-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
-
-            <figure class="preview preview-doc" id="doc-preview" hidden>
-              <div class="preview-frame"><img id="doc-preview-img" alt="Document preview"><span class="scanline" aria-hidden="true"></span></div>
-              <figcaption>
-                <span class="file-name" id="doc-name"></span>
-                <button type="button" class="textbtn" id="doc-remove">Remove</button>
-              </figcaption>
-            </figure>
-            <p class="field-error" id="doc-error" role="alert" hidden></p>
+            <p class="hint" id="mode-hint" aria-live="polite"></p>
           </div>
+          <div class="toolbar-group toolbar-privacy">
+            <button type="button" class="switch is-on" id="privacy-toggle" role="switch" aria-checked="true" aria-labelledby="privacy-label">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span class="switch-label" id="privacy-label">Privacy Shield: ON (No-Save &amp; ID Masking)</span>
+            </button>
+            <p class="hint">When on, images are processed in memory only, nothing personal is stored and ID numbers are masked.</p>
+          </div>
+        </div>
 
-          <!-- Step 2: face -->
-          <div class="step" id="step-face">
-            <div class="step-head">
-              <span class="step-num" aria-hidden="true">2</span>
-              <div>
-                <h2>Face verification</h2>
-                <p>Live photo of the person presenting it</p>
-              </div>
-            </div>
-
-            <div class="segmented" role="tablist" aria-label="Face photo source">
-              <button type="button" role="tab" id="tab-webcam" data-mode="webcam" aria-selected="true" aria-controls="panel-webcam">Use webcam</button>
-              <button type="button" role="tab" id="tab-upload" data-mode="upload" aria-selected="false" aria-controls="panel-upload" tabindex="-1">Upload photo</button>
-            </div>
-
-            <div class="face-panel" id="panel-webcam" role="tabpanel" aria-labelledby="tab-webcam">
-              <div class="camera" id="camera">
-                <video id="camera-video" playsinline muted hidden></video>
-                <p class="live-prompt" id="live-prompt" aria-live="assertive" hidden></p>
-                <div class="camera-idle" id="camera-idle">
-                  <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-                  <p class="dz-title">Camera is off</p>
-                  <button type="button" class="btn btn-secondary btn-sm" id="camera-start">Start camera</button>
+        <div class="card workspace-card" id="workspace-card">
+          <div class="steps">
+            <!-- Step 1: document -->
+            <div class="step" id="step-document">
+              <div class="step-head">
+                <span class="step-num" aria-hidden="true">1</span>
+                <div>
+                  <h2>Upload document</h2>
+                  <p>Passport data page or photo ID card</p>
                 </div>
               </div>
-              <div class="camera-actions" id="camera-actions" hidden>
-                <button type="button" class="btn btn-primary btn-sm" id="camera-capture">Capture photo</button>
-                <button type="button" class="textbtn" id="camera-stop">Turn off camera</button>
-              </div>
-            </div>
 
-            <div class="face-panel" id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
-              <div class="dropzone dropzone-face" id="face-drop" role="button" tabindex="0"
-                   aria-describedby="face-drop-hint" aria-label="Upload face photo">
-                <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-                <p class="dz-title">Drag &amp; drop a face photo</p>
+              <div class="dropzone dropzone-doc" id="doc-drop" role="button" tabindex="0"
+                   aria-describedby="doc-drop-hint" aria-label="Upload document image">
+                <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 15v5h16v-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                <p class="dz-title">Drag &amp; drop the document here</p>
                 <p class="dz-sub">or <span class="dz-link">browse files</span></p>
-                <p class="dz-hint" id="face-drop-hint">Face the camera, good light, no sunglasses</p>
+                <p class="dz-hint" id="doc-drop-hint">JPG, PNG or WEBP · up to 12 MB · phone photos are fine</p>
               </div>
-              <input type="file" id="face-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
+              <input type="file" id="doc-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
+
+              <figure class="preview preview-doc" id="doc-preview" hidden>
+                <div class="preview-frame"><img id="doc-preview-img" alt="Document preview"></div>
+                <figcaption>
+                  <span class="file-name" id="doc-name"></span>
+                  <button type="button" class="textbtn" id="doc-remove">Remove</button>
+                </figcaption>
+              </figure>
+              <p class="field-error" id="doc-error" role="alert" hidden></p>
             </div>
 
-            <figure class="preview preview-face" id="face-preview" hidden>
-              <div class="preview-frame"><img id="face-preview-img" alt="Face photo preview"><span class="scanline" aria-hidden="true"></span></div>
-              <figcaption>
-                <span class="file-name" id="face-name"></span>
-                <button type="button" class="textbtn" id="face-remove">Remove</button>
-              </figcaption>
-            </figure>
-            <p class="live-result" id="live-result" aria-live="polite" hidden></p>
-            <p class="field-error" id="face-error" role="alert" hidden></p>
+            <!-- Step 2: face -->
+            <div class="step" id="step-face">
+              <div class="step-head">
+                <span class="step-num" aria-hidden="true">2</span>
+                <div>
+                  <h2>Face verification</h2>
+                  <p>Live photo of the person presenting it</p>
+                </div>
+              </div>
+
+              <div class="segmented" role="tablist" aria-label="Face photo source">
+                <button type="button" role="tab" id="tab-webcam" data-mode="webcam" aria-selected="true" aria-controls="panel-webcam">Use webcam</button>
+                <button type="button" role="tab" id="tab-upload" data-mode="upload" aria-selected="false" aria-controls="panel-upload" tabindex="-1">Upload photo</button>
+              </div>
+
+              <div class="face-panel" id="panel-webcam" role="tabpanel" aria-labelledby="tab-webcam">
+                <div class="camera" id="camera">
+                  <video id="camera-video" playsinline muted hidden></video>
+                  <p class="live-prompt" id="live-prompt" aria-live="assertive" hidden></p>
+                  <div class="camera-idle" id="camera-idle">
+                    <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                    <p class="dz-title">Camera is off</p>
+                    <button type="button" class="btn btn-secondary btn-sm" id="camera-start">Start camera</button>
+                  </div>
+                </div>
+                <div class="camera-actions" id="camera-actions" hidden>
+                  <button type="button" class="btn btn-primary btn-sm" id="camera-capture">Capture photo</button>
+                  <button type="button" class="textbtn" id="camera-stop">Turn off camera</button>
+                </div>
+              </div>
+
+              <div class="face-panel" id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+                <div class="dropzone dropzone-face" id="face-drop" role="button" tabindex="0"
+                     aria-describedby="face-drop-hint" aria-label="Upload face photo">
+                  <svg class="dz-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                  <p class="dz-title">Drag &amp; drop a face photo</p>
+                  <p class="dz-sub">or <span class="dz-link">browse files</span></p>
+                  <p class="dz-hint" id="face-drop-hint">Face the camera, good light, no sunglasses</p>
+                </div>
+                <input type="file" id="face-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
+              </div>
+
+              <figure class="preview preview-face" id="face-preview" hidden>
+                <div class="preview-frame"><img id="face-preview-img" alt="Face photo preview"></div>
+                <figcaption>
+                  <span class="file-name" id="face-name"></span>
+                  <button type="button" class="textbtn" id="face-remove">Remove</button>
+                </figcaption>
+              </figure>
+              <p class="live-result" id="live-result" aria-live="polite" hidden></p>
+              <p class="field-error" id="face-error" role="alert" hidden></p>
+            </div>
+          </div>
+
+          <div class="verify-row">
+            <button type="button" class="btn btn-primary btn-block" id="verify-btn" disabled>Verify identity</button>
+            <div class="progress" id="scan-progress" role="progressbar" aria-label="Screening document and biometric data" hidden>
+              <div class="progress-track"><div class="progress-bar" id="scan-progress-bar"></div></div>
+              <p class="progress-text">Screening document and biometric data...</p>
+            </div>
+            <p class="hint" id="verify-hint" aria-live="polite">Add a document and a face photo to continue.</p>
+            <p class="form-error" id="verify-error" role="alert" hidden></p>
           </div>
         </div>
 
-        <div class="verify-row">
-          <button type="button" class="btn btn-primary btn-block" id="verify-btn" disabled>Verify identity</button>
-          <ol class="ticker" id="scan-ticker" aria-live="polite" hidden>
-            <li>Analyzing ELA forensics…</li>
-            <li>Validating MRZ checksum…</li>
-            <li>Matching biometrics…</li>
-            <li>Checking watchlist…</li>
-          </ol>
-          <p class="hint" id="verify-hint" aria-live="polite">Add a document and a face photo to continue.</p>
-          <p class="form-error" id="verify-error" role="alert" hidden></p>
+        <div class="samples">
+          <label for="sample-select">No document at hand?</label>
+          <select id="sample-select" disabled>
+            <option value="">Load Test Sample…</option>
+          </select>
+          <span class="hint" id="sample-status" aria-live="polite"></span>
         </div>
-      </div>
+      </section>
 
-      <div class="samples">
-        <label for="sample-select">No document at hand?</label>
-        <select id="sample-select" disabled>
-          <option value="">Load test sample…</option>
-        </select>
-        <span class="hint" id="sample-status" aria-live="polite"></span>
-      </div>
-    </section>
-
-    <!-- ============================== RESULT ============================== -->
-    <section id="result" aria-labelledby="verdict-label" hidden>
-      <div class="card result-card">
-        <div class="verdict" id="verdict">
-          <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
-          <div class="verdict-text">
-            <h1 class="verdict-label" id="verdict-label" tabindex="-1"></h1>
-            <p class="verdict-summary" id="verdict-summary"></p>
+      <!-- ============================== RESULT ============================== -->
+      <section id="result" aria-labelledby="verdict-label" hidden>
+        <div class="card result-card">
+          <div class="verdict" id="verdict">
+            <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
+            <div class="verdict-text">
+              <h1 class="verdict-label" id="verdict-label" tabindex="-1"></h1>
+              <p class="verdict-summary" id="verdict-summary"></p>
+            </div>
           </div>
+          <p class="verdict-meta" id="verdict-meta"></p>
+          <p class="privacy-note" id="privacy-note" hidden></p>
+
+          <h2 class="section-title">Visual proof</h2>
+          <div class="proof" id="proof"></div>
+
+          <h2 class="section-title">Why</h2>
+          <ul class="reasons" id="reasons"></ul>
+
+          <details class="tech" id="tech">
+            <summary>Technical Telemetry</summary>
+            <div class="tech-body" id="tech-body"></div>
+          </details>
+
+          <div class="result-actions">
+            <button type="button" class="btn btn-primary" id="reset-btn">Verify another document</button>
+            <button type="button" class="btn btn-secondary" id="report-btn">Download PDF Report</button>
+          </div>
+          <p class="form-error" id="report-error" role="alert" hidden></p>
         </div>
-        <p class="verdict-meta" id="verdict-meta"></p>
+      </section>
+      <p class="fine-print">The test samples are fictional specimen documents (issuing state “Utopia”, code UTO) with synthetic faces. With Privacy Shield off, uploads are kept on this server only temporarily to show the result.</p>
+    </main>
+  </div>
 
-        <h2 class="section-title">Why</h2>
-        <ul class="reasons" id="reasons"></ul>
-
-        <details class="tech" id="tech">
-          <summary>Technical details &amp; forensics</summary>
-          <div class="tech-body" id="tech-body"></div>
-        </details>
-
-        <div class="result-actions">
-          <button type="button" class="btn btn-primary" id="reset-btn">Verify another document</button>
-          <button type="button" class="btn btn-secondary" id="report-btn">Download PDF Report</button>
-        </div>
-        <p class="form-error" id="report-error" role="alert" hidden></p>
+  <!-- =========================== WHERE IT'S USED =========================== -->
+  <div class="view" id="view-where-used" hidden>
+    <section class="page-head">
+      <div class="page-head-inner">
+        <p class="eyebrow">Real-World Deployments</p>
+        <h1>Where are these systems used?</h1>
+        <p class="page-head-sub">The same building blocks (document reading, check-digit validation, tamper checks and face matching) run in three kinds of operational system today.</p>
       </div>
     </section>
-  </main>
+    <main class="page">
+      <div class="info-grid">
+        <article class="info-card">
+          <p class="info-kicker">Domain 01</p>
+          <h2>Aviation &amp; Automated Border Control (e-Gates)</h2>
+          <dl class="facts">
+            <dt>Example</dt><dd>India's Fast Track Immigration – Trusted Traveller Programme (FTI-TTP), Ministry of Home Affairs</dd>
+            <dt>Where</dt><dd>Major international airports including Bengaluru (BLR), Delhi (DEL) and Mumbai (BOM)</dd>
+            <dt>How</dt><dd>Enrolled travellers scan their passport at an e-gate; the gate verifies the document data and matches the traveller's live face against pre-registered biometrics, then opens without a manual counter check.</dd>
+            <dt>What VeriBorder mirrors</dt><dd>Passport MRZ reading and validation, live face match, watchlist screening.</dd>
+          </dl>
+        </article>
+        <article class="info-card">
+          <p class="info-kicker">Domain 02</p>
+          <h2>Banking, FinTech &amp; Regulated Onboarding (Video-KYC)</h2>
+          <dl class="facts">
+            <dt>Rulebook</dt><dd>RBI Master Direction on KYC, including the Video-based Customer Identification Process (V-CIP)</dd>
+            <dt>How</dt><dd>A customer shows a government-issued photo ID on a live video session; the bank matches the ID photo against the live customer, checks liveness and validates the document details.</dd>
+            <dt>Threats stopped</dt><dd>Synthetic identities, stolen or edited ID images, account takeover with a borrowed face.</dd>
+            <dt>What VeriBorder mirrors</dt><dd>General Photo ID mode, tamper forensics, webcam liveness, face match.</dd>
+          </dl>
+        </article>
+        <article class="info-card">
+          <p class="info-kicker">Domain 03</p>
+          <h2>Global Travel Document Interoperability</h2>
+          <dl class="facts">
+            <dt>Standard</dt><dd>ICAO Doc 9303, Machine Readable Travel Documents</dd>
+            <dt>How</dt><dd>Every ICAO-compliant passport, visa and ID card carries a Machine-Readable Zone with check digits, so any border checkpoint in the world can read it and confirm the printed data was not altered.</dd>
+            <dt>Checks</dt><dd>Document number, date of birth, expiry and composite check digits (7-3-1 weighting); expiry before admission.</dd>
+            <dt>What VeriBorder mirrors</dt><dd>TD3 passport, MRV-A visa and TD1 ID card MRZ validation.</dd>
+          </dl>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============================= HOW IT WORKS ============================ -->
+  <div class="view" id="view-how-it-works" hidden>
+    <section class="page-head">
+      <div class="page-head-inner">
+        <p class="eyebrow">Architecture</p>
+        <h1>How does it work?</h1>
+        <p class="page-head-sub">Every scan runs the same six stages, from the photo to an auditable verdict.</p>
+      </div>
+    </section>
+    <main class="page">
+      <ol class="flow" aria-label="Screening pipeline">
+        <li class="flow-step"><span class="flow-num">1</span><span class="flow-name">Image Capture</span></li>
+        <li class="flow-arrow" aria-hidden="true">→</li>
+        <li class="flow-step"><span class="flow-num">2</span><span class="flow-name">Quality &amp; Deskew</span></li>
+        <li class="flow-arrow" aria-hidden="true">→</li>
+        <li class="flow-step"><span class="flow-num">3</span><span class="flow-name">OCR &amp; Rule Math</span></li>
+        <li class="flow-arrow" aria-hidden="true">→</li>
+        <li class="flow-step"><span class="flow-num">4</span><span class="flow-name">Pixel Tamper Scan</span></li>
+        <li class="flow-arrow" aria-hidden="true">→</li>
+        <li class="flow-step"><span class="flow-num">5</span><span class="flow-name">Live Face Match</span></li>
+        <li class="flow-arrow" aria-hidden="true">→</li>
+        <li class="flow-step"><span class="flow-num">6</span><span class="flow-name">Verdict &amp; Audit PDF</span></li>
+      </ol>
+
+      <div class="card spec-card">
+        <table class="spec">
+          <thead><tr><th scope="col">Stage</th><th scope="col">What happens</th><th scope="col">In plain words</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">1 · Image Capture</th><td>Blur &amp; Glare Pre-Check</td><td>The document photo and the live capture are read in memory and shrunk to 1000 px. A blurry, dark or glare-washed photo gets "Check Again" instead of a wrong verdict.</td></tr>
+            <tr><th scope="row">2 · Quality &amp; Deskew</th><td>Perspective Straightening</td><td>If the card was photographed at an angle on a desk, its four corners are found and the card is flattened into a straight rectangle before reading.</td></tr>
+            <tr><th scope="row">3 · OCR &amp; Rule Math</th><td>OCR &amp; ICAO MRZ Checksum Validation</td><td>Tesseract reads the text. On passports the machine-readable lines are re-calculated with the ICAO 7-3-1 check-digit formula, so a changed birth date or number no longer adds up. Photo IDs have their name, birth date, ID number and validity read from the printed card.</td></tr>
+            <tr><th scope="row">4 · Pixel Tamper Scan</th><td>Error Level Analysis &amp; EXIF Metadata Inspection</td><td>The image is re-compressed and compared block by block; pasted-in areas compress differently and light up. The file's metadata is checked for photo-editing software.</td></tr>
+            <tr><th scope="row">5 · Live Face Match</th><td>Biometric Face Match + Motion Liveness</td><td>The portrait on the ID and the live face are turned into 128-number face embeddings and compared. Two webcam frames must show natural movement, which a printed photo or a phone screen does not.</td></tr>
+            <tr><th scope="row">6 · Verdict &amp; Audit PDF</th><td>Watchlist + Optional PDF Report</td><td>The ID number is checked against the watchlist and the face against earlier identities. The result is REAL, FAKE or CHECK AGAIN with plain reasons; a PDF audit report is created only when someone asks for it.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- ========================== USES & REFERENCES ========================== -->
+  <div class="view" id="view-uses-refs" hidden>
+    <section class="page-head">
+      <div class="page-head-inner">
+        <p class="eyebrow">Uses &amp; References</p>
+        <h1>Operational uses and authentic references</h1>
+        <p class="page-head-sub">What the system changes at a checkpoint, and the standards it is built on.</p>
+      </div>
+    </section>
+    <main class="page">
+      <div class="uses-grid">
+        <article class="info-card">
+          <h2>Queue &amp; Processing Speed</h2>
+          <p>Cuts manual visual inspection delays from minutes down to about 1.5–2 seconds per check.</p>
+        </article>
+        <article class="info-card">
+          <h2>Forgery &amp; Tampering Detection</h2>
+          <p>Exposes altered birth dates, spliced portrait photos, forged stamps and editing-software traces that are invisible to the naked eye.</p>
+        </article>
+        <article class="info-card">
+          <h2>Impersonation &amp; Spoof Prevention</h2>
+          <p>Pairs facial comparison with webcam motion liveness and duplicate-identity detection.</p>
+        </article>
+        <article class="info-card">
+          <h2>Privacy-First Auditability</h2>
+          <p>Zero-retention in-memory screening for live checks, alongside on-demand PDF audit reports for flagged cases.</p>
+        </article>
+      </div>
+
+      <div class="card refs-card">
+        <h2 class="section-title">References</h2>
+        <ol class="refs">
+          <li><strong>ICAO Doc 9303</strong> — <em>Machine Readable Travel Documents (Part 3: Specifications Common to all MRTDs)</em> — International Civil Aviation Organization.</li>
+          <li><strong>MHA FTI-TTP</strong> — <em>Fast Track Immigration – Trusted Traveller Programme</em> — Ministry of Home Affairs, Government of India.</li>
+          <li><strong>RBI Master Direction on KYC</strong> — <em>Know Your Customer (KYC) Direction, Video-Based Customer Identification Process (V-CIP)</em> — Reserve Bank of India.</li>
+          <li><strong>OpenCV (Open Source Computer Vision Library)</strong> — Laplacian sharpness metrics, contour perspective transformation, and facial feature extraction.</li>
+          <li><strong>Tesseract OCR Engine</strong> — Optical Character Recognition for structured ID text and MRZ extraction.</li>
+        </ol>
+      </div>
+    </main>
+  </div>
 
   <footer class="footer">
-    <p>Demo system. The test samples are fictional specimen documents (issuing state “Utopia”, code UTO). Uploaded images are kept on this server only temporarily, to show the result.</p>
+    <p>VeriBorder AI — Built by Team D | 1st Semester CSE, RNSIT (Problem Statement P29)</p>
   </footer>
 
   <!-- ============================== MODALS ============================== -->
@@ -231,13 +417,13 @@
     </div>
     <div class="modal-body">
       <div class="modal-subrow">
-        <p class="modal-sub" id="history-summary">Recent verifications on this server.</p>
+        <p class="modal-sub" id="history-summary">Recent verifications on this server. Privacy Shield scans appear without personal data.</p>
         <button type="button" class="textbtn" id="history-clear">Clear history</button>
       </div>
       <div id="history-body"></div>
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=9" defer></script>
+  <script src="/static/app.js?v=10" defer></script>
 </body>
 </html>

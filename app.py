@@ -11,7 +11,8 @@ Render (free tier) start command:
 Endpoints
 ---------
 GET    /               identity verification web app (static/index.html)
-POST   /api/screen     run the 4-layer pipeline on document_image + live_selfie
+POST   /api/screen     run the screening pipeline on document_image + live_selfie
+                       (form fields: doc_mode=passport|general, privacy_mode=true|false, liveness)
 GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries (alias: GET /api/watchlist)
@@ -175,8 +176,9 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _save_upload(upload: UploadFile, label: str, scan_id: str) -> str:
-    """Validate an uploaded image and store its ORIGINAL bytes (ELA needs them untouched)."""
+def _read_upload(upload: UploadFile, label: str) -> tuple:
+    """Read and validate an uploaded image in memory. Returns (raw bytes, Pillow format).
+    The ORIGINAL bytes are kept untouched because ELA and EXIF need them."""
     data = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail=f"{label}: empty file")
@@ -190,10 +192,69 @@ def _save_upload(upload: UploadFile, label: str, scan_id: str) -> str:
         raise HTTPException(status_code=415, detail=f"{label}: not a readable image ({exc})") from exc
     if fmt not in ALLOWED_FORMATS:
         raise HTTPException(status_code=415, detail=f"{label}: unsupported image format {fmt or 'unknown'}")
+    return data, fmt
+
+
+def _store_upload(data: bytes, fmt: str, label: str, scan_id: str) -> str:
+    """Standard mode only: keep a copy of the upload for the scan history (never in Privacy Shield mode)."""
     path = os.path.join(UPLOAD_DIR, f"{scan_id}_{label}{FORMAT_EXT.get(fmt, '.img')}")
     with open(path, "wb") as fh:
         fh.write(data)
     return path
+
+
+def mask_id_number(value: Optional[str]) -> Optional[str]:
+    """Privacy Shield masking: keep the last 4 characters, X out the rest, grouped in fours
+    from the right (K4821739 -> XXXX-1739, 123456789012 -> XXXX-XXXX-9012)."""
+    if not value:
+        return value
+    raw = re.sub(r"[^A-Za-z0-9]", "", str(value)).upper()
+    if len(raw) <= 4:
+        return "X" * len(raw)
+    masked = "X" * (len(raw) - 4) + raw[-4:]
+    groups = []
+    while masked:
+        groups.insert(0, masked[-4:])
+        masked = masked[:-4]
+    return "-".join(groups)
+
+
+def _mask_payload(payload: Dict[str, Any], numbers: list) -> Dict[str, Any]:
+    """Replace every occurrence of the raw ID numbers anywhere in the response (MRZ lines,
+    check-digit fields, flag texts, watchlist records) with their masked form."""
+    import json
+
+    text = json.dumps(payload, ensure_ascii=False)
+    for num in sorted({n for n in numbers if n and len(n) >= 4}, key=len, reverse=True):
+        text = text.replace(num, mask_id_number(num))
+    return json.loads(text)
+
+
+def _jpeg_data_uri(bgr, long_side: int = 640, quality: int = 80) -> Optional[str]:
+    import base64
+
+    import cv2
+
+    if bgr is None or getattr(bgr, "size", 0) == 0:
+        return None
+    img = verifier.downscale_long_side(bgr, long_side)
+    ok, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return "data:image/jpeg;base64," + base64.b64encode(enc.tobytes()).decode("ascii") if ok else None
+
+
+def _face_crop(bgr, box) -> Optional[str]:
+    """Padded crop around a detected face box, for the side-by-side biometric panel."""
+    try:
+        x, y, w, h = [int(v) for v in box]
+    except (TypeError, ValueError):
+        return None
+    H, W = bgr.shape[:2]
+    pad_x, pad_y = int(w * 0.30), int(h * 0.40)
+    x0, y0 = max(0, x - pad_x), max(0, y - pad_y)
+    x1, y1 = min(W, x + w + pad_x), min(H, y + h + int(h * 0.25))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    return _jpeg_data_uri(bgr[y0:y1, x0:x1], 260, 85)
 
 
 def _prune_uploads() -> None:
@@ -230,7 +291,11 @@ def index():
 
 
 @app.get("/api/health")
-def health() -> Dict[str, Any]:
+def health(full: bool = Query(False, description="include engine diagnostics")) -> Dict[str, Any]:
+    """Wake-up ping. The home page calls it on load so a sleeping Render instance starts
+    while the visitor is still reading; it does no work beyond answering."""
+    if not full:
+        return {"status": "ok"}
     tesseract_version: Optional[str]
     try:
         tesseract_version = str(verifier.pytesseract.get_tesseract_version())
@@ -242,6 +307,7 @@ def health() -> Dict[str, Any]:
         "tesseract": tesseract_version,
         "face_cascades_loaded": len(verifier._FACE_CASCADES),
         "eye_cascade_loaded": verifier._EYE_CASCADE is not None,
+        "face_model": "sface" if verifier._SFACE is not None else "lbp",
         "samples": _samples_state["status"],
     }
 
@@ -317,8 +383,32 @@ def _safe_quality(path: str, kind: str) -> Dict[str, Any]:
         return {"kind": kind, "ok": True, "problems": [], "error": f"quality check failed: {exc}"}
 
 
-def _low_quality_payload(scan_id: str, quality: Dict[str, Any], doc_path: str, selfie_path: str,
-                         timings: Dict[str, float], t0: float) -> Dict[str, Any]:
+def _truthy(value: Optional[str]) -> bool:
+    return str(value or "").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _anonymous_flags(flags: list) -> list:
+    """Privacy Shield audit row: which checks fired, without any personal detail text."""
+    return [{"code": f.get("code"), "severity": f.get("severity"), "title": f.get("title"),
+             "detail": "", "penalty": f.get("penalty", 0), "layer": f.get("layer")} for f in flags]
+
+
+def _save_record(privacy: bool, scan_id: str, timestamp: str, verdict: str, trust_score, flags: list,
+                 mrz: Dict[str, Any], face_signature) -> None:
+    if privacy:
+        # Anonymised audit counter only: no images, names, ID numbers, dates or face vectors.
+        database.save_scan_record(scan_id=scan_id, doc_number=None, holder_name=None, nationality=None,
+                                  dob=None, expiry_date=None, trust_score=trust_score, verdict=verdict,
+                                  flags=_anonymous_flags(flags), face_signature=None, timestamp=timestamp)
+        return
+    database.save_scan_record(scan_id=scan_id, doc_number=mrz.get("doc_number"), holder_name=mrz.get("full_name"),
+                              nationality=mrz.get("nationality"), dob=mrz.get("dob"),
+                              expiry_date=mrz.get("expiry_date"), trust_score=trust_score, verdict=verdict,
+                              flags=flags, face_signature=face_signature or None, timestamp=timestamp)
+
+
+def _low_quality_payload(scan_id: str, quality: Dict[str, Any], media: Dict[str, Any], proof: Dict[str, Any],
+                         timings: Dict[str, float], t0: float, privacy: bool, mode: str) -> Dict[str, Any]:
     parts = []
     for key, name in (("document", "document photo"), ("selfie", "face photo")):
         q = quality[key]
@@ -328,23 +418,22 @@ def _low_quality_payload(scan_id: str, quality: Dict[str, Any], doc_path: str, s
     flags = [{"code": "LOW_IMAGE_QUALITY", "severity": "HIGH", "title": "LOW IMAGE QUALITY",
               "detail": detail, "penalty": 0, "layer": "QUALITY"}]
     timestamp = _now_iso()
-    database.save_scan_record(
-        scan_id=scan_id, doc_number=None, holder_name=None, nationality=None, dob=None, expiry_date=None,
-        trust_score=None, verdict="FLAG — LOW IMAGE QUALITY", flags=flags, face_signature=None, timestamp=timestamp,
-    )
+    _save_record(privacy, scan_id, timestamp, "FLAG — LOW IMAGE QUALITY", None, flags, {}, None)
     return {
         "scan_id": scan_id,
         "timestamp": timestamp,
         "verdict": LOW_QUALITY_VERDICT,
         "verdict_code": "FLAG",
         "quality_gate": True,
+        "doc_mode": mode,
+        "privacy_mode": privacy,
         "trust_score": None,
         "critical_count": 0,
         "flags": flags,
         "document": {},
         "layers": {"quality": quality},
-        "media": {"document_url": _public_url(doc_path), "selfie_url": _public_url(selfie_path),
-                  "ela_heatmap_url": None},
+        "media": media,
+        "proof": proof,
         "engine": None,
         "timings": timings,
         "processing_time_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -352,76 +441,136 @@ def _low_quality_payload(scan_id: str, quality: Dict[str, Any], doc_path: str, s
     }
 
 
+def _run(fn, fallback, *args, **kwargs):
+    """Run one layer; a failing layer must never kill the whole scan."""
+    t = time.perf_counter()
+    try:
+        result = fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001
+        result = fallback(exc)
+    return result, round((time.perf_counter() - t) * 1000, 1)
+
+
+_POOL = None
+
+
+def _pool():
+    """Two workers: Tesseract runs as a subprocess, so OCR overlaps with ELA + face matching."""
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="layer")
+    return _POOL
+
+
 @app.post("/api/screen")
 def screen(
     document_image: UploadFile = File(..., description="Passport / ID data page image"),
     live_selfie: UploadFile = File(..., description="Live webcam capture of the traveller"),
     liveness: Optional[str] = Form(None, description="Browser liveness result (JSON) for webcam captures"),
+    doc_mode: Optional[str] = Form("passport", description="passport (MRZ check) or general (DL / college ID / PAN)"),
+    privacy_mode: Optional[str] = Form("false", description="true: RAM-only scan, no PII stored, ID numbers masked"),
 ) -> JSONResponse:
-    """Run all four screening layers and log the decision to SQLite."""
+    """Run every screening layer and log the decision to SQLite (anonymised in Privacy Shield mode)."""
     t0 = time.perf_counter()
+    privacy = _truthy(privacy_mode)
+    mode = "general" if str(doc_mode or "").strip().lower().startswith("gen") else "passport"
     live = _parse_liveness(liveness)
     scan_id = "SCN-" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:8].upper()
-
-    doc_path = _save_upload(document_image, "document", scan_id)
-    selfie_path = _save_upload(live_selfie, "selfie", scan_id)
-    ela_path = os.path.join(UPLOAD_DIR, f"{scan_id}_ela.jpg")
     timings: Dict[str, float] = {}
 
-    # Pre-processing - auto-crop + perspective straightening of a photographed document.
-    # OCR / MRZ / face matching read the straightened copy; ELA and EXIF keep the original.
-    t = time.perf_counter()
-    try:
-        alignment = verifier.auto_align_document(doc_path, os.path.join(UPLOAD_DIR, f"{scan_id}_aligned.jpg"))
-    except Exception as exc:  # noqa: BLE001 - alignment is best-effort
-        alignment = {"applied": False, "reason": f"alignment failed: {exc}", "path": doc_path}
-    read_path = alignment.get("path") or doc_path
-    timings["align_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    doc_bytes, doc_fmt = _read_upload(document_image, "document")
+    selfie_bytes, selfie_fmt = _read_upload(live_selfie, "selfie")
 
-    # Layer 0 - image quality gate. A blurry or badly lit photo cannot be judged
-    # reliably, so it gets "CHECK AGAIN" instead of a possibly false "FAKE".
+    # Decode once and downscale immediately (longest side 1000 px) - every layer except
+    # ELA / EXIF reads these arrays. Privacy Shield scans never touch the disk.
     t = time.perf_counter()
-    quality = {"document": _safe_quality(read_path, "document"), "selfie": _safe_quality(selfie_path, "face")}
+    doc_src = verifier.decode_image(doc_bytes, verifier.ALIGN_SOURCE_SIDE)   # alignment source
+    doc_bgr = verifier.downscale_long_side(doc_src, verifier.MAX_WORK_SIDE)
+    selfie_bgr = verifier.decode_image(selfie_bytes)
+    timings["decode_ms"] = round((time.perf_counter() - t) * 1000, 1)
+
+    media: Dict[str, Any] = {"document_url": None, "aligned_url": None, "selfie_url": None, "ela_heatmap_url": None}
+    ela_path = None
+    aligned_out = None
+    if not privacy:
+        doc_path = _store_upload(doc_bytes, doc_fmt, "document", scan_id)
+        selfie_path = _store_upload(selfie_bytes, selfie_fmt, "selfie", scan_id)
+        media.update(document_url=_public_url(doc_path), selfie_url=_public_url(selfie_path))
+        ela_path = os.path.join(UPLOAD_DIR, f"{scan_id}_ela.jpg")
+        aligned_out = os.path.join(UPLOAD_DIR, f"{scan_id}_aligned.jpg")
+
+    # Pre-processing - auto-crop + perspective straightening of a photographed document.
+    alignment, timings["align_ms"] = _run(
+        verifier.auto_align_document,
+        lambda exc: {"applied": False, "reason": f"alignment failed: {exc}", "image": doc_bgr},
+        doc_src, aligned_out)
+    del doc_src
+    read_bgr = alignment.get("image")
+    if read_bgr is None:
+        read_bgr = doc_bgr
+    if alignment.get("applied") and aligned_out:
+        media["aligned_url"] = _public_url(aligned_out)
+    proof: Dict[str, Any] = {"document": _jpeg_data_uri(read_bgr), "ela": None,
+                             "document_face": None, "selfie_face": None}
+
+    # Layer 0 - image quality gate. A blurry or badly lit photo gets "CHECK AGAIN".
+    t = time.perf_counter()
+    quality = {"document": _safe_quality(read_bgr, "document"), "selfie": _safe_quality(selfie_bgr, "face")}
     timings["quality_ms"] = round((time.perf_counter() - t) * 1000, 1)
     if not (quality["document"]["ok"] and quality["selfie"]["ok"]):
-        payload = _low_quality_payload(scan_id, quality, doc_path, selfie_path, timings, t0)
-        _REPORTS.put(scan_id, payload)
-        _prune_uploads()
+        proof["selfie_face"] = _jpeg_data_uri(selfie_bgr, 260, 85)
+        payload = _low_quality_payload(scan_id, quality, media, proof, timings, t0, privacy, mode)
+        _REPORTS.put(scan_id, {k: v for k, v in payload.items() if k != "proof"})
+        if not privacy:
+            _prune_uploads()
         return JSONResponse(payload)
 
-    # Layer 1 - Error Level Analysis
-    t = time.perf_counter()
-    try:
-        ela = verifier.perform_ela_forensics(doc_path, ela_path)
-    except Exception as exc:  # noqa: BLE001 - one layer failing must not kill the scan
-        ela = {"tampered": False, "anomaly_percent": 0.0, "integrity_score": 0.0,
-               "suspicious_regions": [], "error": f"ELA failed: {exc}", "note": "ELA unavailable"}
-    try:
-        metadata = verifier.analyze_image_metadata(doc_path)
-    except Exception as exc:  # noqa: BLE001
-        metadata = {"status": "UNREADABLE", "error": f"metadata read failed: {exc}", "editing_software": []}
-    timings["ela_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    # Layer 2 (OCR) runs in a worker while ELA, EXIF and the face match run here.
+    def _ocr():
+        if mode == "general":
+            return _run(verifier.extract_general_id_fields,
+                        lambda exc: {"mrz_found": False, "ocr_ok": False, "ocr_error": f"OCR layer failed: {exc}",
+                                     "checksum_errors": [], "mode": "general"}, read_bgr)
+        return _run(verifier.extract_and_verify_mrz,
+                    lambda exc: {"mrz_found": False, "ocr_ok": False, "ocr_error": f"MRZ layer failed: {exc}",
+                                 "checksum_errors": []}, read_bgr)
 
-    # Layer 2 - MRZ OCR + checksums
-    t = time.perf_counter()
-    try:
-        mrz = verifier.extract_and_verify_mrz(read_path)
-    except Exception as exc:  # noqa: BLE001
-        mrz = {"mrz_found": False, "ocr_ok": False, "ocr_error": f"MRZ layer failed: {exc}",
-               "checksum_errors": []}
-    timings["mrz_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    ocr_future = _pool().submit(_ocr)
+
+    # Layer 1 - Error Level Analysis + EXIF metadata (original bytes, native JPEG grid)
+    ela, timings["ela_ms"] = _run(
+        verifier.perform_ela_forensics,
+        lambda exc: {"tampered": False, "anomaly_percent": 0.0, "integrity_score": 0.0, "suspicious_regions": [],
+                     "error": f"ELA failed: {exc}", "note": "ELA unavailable"},
+        doc_bytes, ela_path, "camera" if mode == "general" else "document")
+    metadata, timings["metadata_ms"] = _run(
+        verifier.analyze_image_metadata,
+        lambda exc: {"status": "UNREADABLE", "error": f"metadata read failed: {exc}", "editing_software": []},
+        doc_bytes)
+    if ela_path and os.path.exists(ela_path):
+        media["ela_heatmap_url"] = _public_url(ela_path)
+    heat = ela.pop("heatmap_jpeg", None)
+    if heat:
+        import base64
+
+        proof["ela"] = "data:image/jpeg;base64," + base64.b64encode(heat).decode("ascii")
 
     # Layer 3 - Biometrics
-    t = time.perf_counter()
-    try:
-        bio = verifier.verify_biometric_face(read_path, selfie_path)
-    except Exception as exc:  # noqa: BLE001
-        bio = {"face_matched": False, "status": "ERROR", "similarity": 0.0, "confidence": 0.0,
-               "face_signature": [], "error": f"Biometric layer failed: {exc}",
-               "document_face": {"detected": False}, "selfie_face": {"detected": False}}
-    timings["biometric_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    bio, timings["biometric_ms"] = _run(
+        verifier.verify_biometric_face,
+        lambda exc: {"face_matched": False, "status": "ERROR", "similarity": 0.0, "confidence": 0.0,
+                     "face_signature": [], "error": f"Biometric layer failed: {exc}",
+                     "document_face": {"detected": False}, "selfie_face": {"detected": False}},
+        read_bgr, selfie_bgr)
+    proof["document_face"] = _face_crop(read_bgr, (bio.get("document_face") or {}).get("box"))
+    proof["selfie_face"] = _face_crop(selfie_bgr, (bio.get("selfie_face") or {}).get("box"))
 
-    # Database intelligence
+    mrz, timings["ocr_ms"] = ocr_future.result()
+    timings["mrz_ms"] = timings["ocr_ms"]          # older clients read this key
+
+    # Database intelligence (watchlist + same face under another identity)
     t = time.perf_counter()
     doc_number = mrz.get("doc_number")
     dup_threshold = DUPLICATE_FACE_THRESHOLD_SFACE if bio.get("engine") == "sface" else DUPLICATE_FACE_THRESHOLD
@@ -433,34 +582,27 @@ def screen(
     timings["database_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
     # Layer 4 - Verdict
-    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata, live)
+    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata, live, doc_mode=mode)
     if bio.get("status") == "ERROR":
         risk["flags"].append({"code": "BIOMETRIC_ERROR", "severity": "HIGH", "title": "Biometric layer error",
                               "detail": bio.get("error"), "penalty": 0, "layer": "BIOMETRIC"})
 
     timestamp = _now_iso()
-    database.save_scan_record(
-        scan_id=scan_id,
-        doc_number=doc_number,
-        holder_name=mrz.get("full_name"),
-        nationality=mrz.get("nationality"),
-        dob=mrz.get("dob"),
-        expiry_date=mrz.get("expiry_date"),
-        trust_score=risk["trust_score"],
-        verdict=risk["verdict"],
-        flags=risk["flags"],
-        face_signature=bio.get("face_signature") or None,
-        timestamp=timestamp,
-    )
-    _prune_uploads()
-    _release_memory()
+    _save_record(privacy, scan_id, timestamp, risk["verdict"], risk["trust_score"], risk["flags"], mrz,
+                 bio.get("face_signature"))
+    if privacy and doc_number and bio.get("face_signature"):
+        # RAM-only identity index (never written to disk, lost on restart) so duplicate-identity
+        # detection still works between Privacy Shield scans.
+        database.remember_volatile_identity(doc_number, bio.get("face_signature"), mrz.get("full_name"),
+                                            mrz.get("dob"), risk["verdict"], timestamp)
+    if not privacy:
+        _prune_uploads()
 
-    processing_ms = round((time.perf_counter() - t0) * 1000, 1)
     ela_public = {k: v for k, v in ela.items() if k != "heatmap_path"}
-    ela_public["heatmap_url"] = _public_url(ela_path) if os.path.exists(ela_path) else None
+    ela_public["heatmap_url"] = media["ela_heatmap_url"]
     mrz_public = {k: v for k, v in mrz.items() if k != "raw_text"}
-    mrz_public["raw_ocr_excerpt"] = (mrz.get("raw_text") or "")[:400]
-    bio_public = {k: v for k, v in bio.items() if k not in ("document_face_signature",)}
+    mrz_public["raw_ocr_excerpt"] = "" if privacy else (mrz.get("raw_text") or "")[:400]
+    bio_public = {k: v for k, v in bio.items() if k not in ("document_face_signature", "face_signature")}
 
     # Live engine transparency: the raw figures every verdict was computed from
     details = mrz.get("checksum_details") or {}
@@ -470,8 +612,10 @@ def screen(
         mrz_line = f"Licence Number Check: {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
     elif details:
         mrz_line = f"MRZ Check Digits ({mrz.get('mrz_type')}): {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
+    elif mode == "general":
+        mrz_line = "General Photo ID: printed fields read (" + (", ".join(mrz.get("fields_found") or []) or "none") + ")"
     else:
-        mrz_line = "MRZ: NOT FOUND"
+        mrz_line = "MRZ: NOT FOUND (scored as General Photo ID)"
     engine = {
         "mrz": {
             "type": mrz.get("mrz_type"),
@@ -480,6 +624,7 @@ def screen(
             "summary": mrz_line,
         },
         "ela": {
+            "profile": ela.get("profile"),
             "peak_median_ratio": ela.get("peak_median_ratio"),
             "median_block_error_32px": ela.get("median_block_error_32px"),
             "largest_cluster_blocks": ela.get("largest_flagged_cluster_blocks"),
@@ -507,6 +652,8 @@ def screen(
     payload = {
         "scan_id": scan_id,
         "timestamp": timestamp,
+        "doc_mode": mode,
+        "privacy_mode": privacy,
         "verdict": risk["verdict"],
         "verdict_code": risk["verdict_code"],
         "trust_score": risk["trust_score"],
@@ -520,7 +667,8 @@ def screen(
             "nationality": mrz.get("nationality"),
             "sex": mrz.get("sex"),
             "gender": mrz.get("gender"),
-            "document_type": _DOC_TYPES.get(mrz.get("mrz_type") or mrz.get("document_type")),
+            "document_type": _DOC_TYPES.get(mrz.get("mrz_type") or mrz.get("document_type"))
+                             or mrz.get("document_type"),
             "visa": mrz.get("visa"),
             "licence": mrz.get("licence"),
             "dob": mrz.get("dob"),
@@ -530,28 +678,31 @@ def screen(
         "layers": {
             "ela": ela_public,
             "metadata": metadata,
-            "alignment": {k: v for k, v in alignment.items() if k != "path"},
+            "alignment": {k: v for k, v in alignment.items() if k not in ("path", "image")},
             "liveness": live,
             "mrz": mrz_public,
             "biometric": bio_public,
             "watchlist": {"hit": blacklist_hit is not None, "record": blacklist_hit},
             "multiple_identity": {"hit": bool(duplicates), "matches": duplicates,
                                   "threshold": dup_threshold},
+            "quality": quality,
         },
-        "media": {
-            "document_url": _public_url(doc_path),
-            "aligned_url": _public_url(read_path) if alignment.get("applied") else None,
-            "selfie_url": _public_url(selfie_path),
-            "ela_heatmap_url": ela_public["heatmap_url"],
-        },
+        "media": media,
         "engine": engine,
         "timings": timings,
-        "processing_time_ms": processing_ms,
-        "disclaimer": "Synthetic demo. MRZ check digits prove internal consistency only; "
+        "disclaimer": "Demo screening aid. MRZ check digits prove internal consistency only; "
                       "decisions require officer review.",
     }
-    payload["layers"]["quality"] = quality
+    if privacy:
+        payload = _mask_payload(payload, [doc_number] + [d.get("doc_number") for d in duplicates]
+                                + [(blacklist_hit or {}).get("doc_number")])
+        payload["privacy"] = {"stored_images": False, "stored_personal_data": False, "id_number_masked": True,
+                              "note": "Processed in memory only. The audit log keeps the verdict and check "
+                                      "codes without names, ID numbers, dates, images or face data."}
+    payload["processing_time_ms"] = round((time.perf_counter() - t0) * 1000, 1)
     _REPORTS.put(scan_id, payload)
+    payload = dict(payload, proof=proof)
+    _release_memory()
     return JSONResponse(payload)
 
 

@@ -17,6 +17,10 @@ from difflib import SequenceMatcher
 import os
 import sqlite3
 import threading
+import hashlib
+import secrets
+import time
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Sequence
@@ -231,7 +235,69 @@ def check_multiple_identities(
                 "similarity": round(sim, 4),
                 "timestamp": r["timestamp"],
             }
-    return sorted(best.values(), key=lambda d: d["similarity"], reverse=True)
+    found = list(best.values()) + _volatile_matches(current_doc, probe, threshold, holder_name, dob)
+    return sorted(found, key=lambda d: d["similarity"], reverse=True)
+
+
+# --------------------------------------------------------------------------- #
+# Privacy Shield: RAM-only identity index
+# --------------------------------------------------------------------------- #
+# Privacy Shield scans store nothing personal in SQLite. To keep duplicate-identity
+# detection working between such scans, the face vector and a salted hash of the ID
+# number live here, in process memory only: capped, expiring after an hour, never
+# written to disk and gone on every restart / redeploy.
+_VOLATILE_SALT = secrets.token_bytes(16)
+_VOLATILE_TTL_S = 3600
+_VOLATILE: "deque[Dict[str, Any]]" = deque(maxlen=200)
+_VOLATILE_LOCK = threading.Lock()
+
+
+def _volatile_key(value: str) -> str:
+    return hashlib.sha256(_VOLATILE_SALT + value.encode("utf-8")).hexdigest()
+
+
+def _masked(doc: str) -> str:
+    return "X" * max(0, len(doc) - 4) + doc[-4:] if len(doc) > 4 else "X" * len(doc)
+
+
+def remember_volatile_identity(doc_number: Optional[str], face_signature: Optional[Sequence[float]],
+                               holder_name: Optional[str], dob: Optional[str], verdict: str,
+                               timestamp: Optional[str] = None) -> None:
+    doc = _normalise_doc_number(doc_number)
+    if not doc or not face_signature:
+        return
+    entry = {"doc_key": _volatile_key(doc), "doc_masked": _masked(doc),
+             "name_key": _volatile_key(_letters(holder_name)) if holder_name else None,
+             "dob_key": _volatile_key(dob) if dob else None,
+             "signature": np.asarray(face_signature, dtype=np.float32),
+             "verdict": verdict, "timestamp": timestamp or _now_iso(), "t": time.time()}
+    with _VOLATILE_LOCK:
+        _VOLATILE.append(entry)
+
+
+def _volatile_matches(current_doc: str, probe: np.ndarray, threshold: float, holder_name: Optional[str],
+                      dob: Optional[str]) -> List[Dict[str, Any]]:
+    now = time.time()
+    cur_key = _volatile_key(current_doc) if current_doc else None
+    name_key = _volatile_key(_letters(holder_name)) if holder_name else None
+    dob_key = _volatile_key(dob) if dob else None
+    out: Dict[str, Dict[str, Any]] = {}
+    with _VOLATILE_LOCK:
+        while _VOLATILE and now - _VOLATILE[0]["t"] > _VOLATILE_TTL_S:
+            _VOLATILE.popleft()
+        entries = list(_VOLATILE)
+    for e in entries:
+        if e["doc_key"] == cur_key:
+            continue
+        if name_key and dob_key and e["name_key"] == name_key and e["dob_key"] == dob_key:
+            continue                                   # same person, another of their own documents
+        sim = _cosine(probe, e["signature"])
+        if sim >= threshold and (e["doc_key"] not in out or sim > out[e["doc_key"]]["similarity"]):
+            out[e["doc_key"]] = {"scan_id": None, "doc_number": e["doc_masked"], "holder_name": None,
+                                 "nationality": None, "dob": None, "previous_verdict": e["verdict"],
+                                 "similarity": round(sim, 4), "timestamp": e["timestamp"],
+                                 "source": "privacy-shield-ram"}
+    return list(out.values())
 
 
 def save_scan_record(
@@ -328,6 +394,8 @@ def clear_scan_history() -> int:
     with _WRITE_LOCK, get_connection() as conn:
         cur = conn.execute("DELETE FROM scan_history")
         removed = cur.rowcount
+    with _VOLATILE_LOCK:
+        _VOLATILE.clear()
     with get_connection() as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return int(removed or 0)

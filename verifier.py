@@ -44,13 +44,27 @@ cv2.setNumThreads(2)
 
 ELA_QUALITY = 90
 ELA_BLOCK = 16
-ELA_MAX_PIXELS = 6_000_000           # larger uploads are downscaled for ELA (memory cap)
+ELA_MAX_PIXELS = 4_200_000           # scans up to this size are analysed on their native JPEG grid
+ELA_REDUCED_SIDE = 1000              # larger phone photos: analysed on a reduced copy (speed + memory)
+ELA_PREVIEW_SIDE = 640               # the heatmap shown in the UI / PDF is rendered at this size
 ELA_MIN_CLUSTER_BLOCKS = 12          # connected anomalous blocks needed to call tampering
 ELA_TAMPER_PERCENT = 0.5             # % of textured blocks that must be anomalous
 ELA_ABS_FLOOR = 0.30                 # minimum mean block error (0-255 scale) to be an outlier
 ELA_GRADIENT_BINS = 8                # edge-density bins used for the per-bin robust baseline
 ELA_Z_THRESHOLD = 4.0                # robust z-score (median/MAD) needed to mark a block anomalous
 ELA_CRITICAL_CLUSTER_BLOCKS = 24     # a single splice this large (>= 6144 px^2) is treated as forgery
+
+# "camera" profile, used for General Photo ID mode: a phone photo of a laminated card carries
+# sensor noise, double JPEG compression from the phone and specular glare from the laminate.
+# Those raise the error of whole areas of a genuine card, so the profile demands stronger and
+# larger outliers and ignores blocks that are blown out by glare.
+ELA_PROFILES = {
+    "document": {"z": ELA_Z_THRESHOLD, "min_cluster": ELA_MIN_CLUSTER_BLOCKS,
+                 "critical_cluster": ELA_CRITICAL_CLUSTER_BLOCKS, "tamper_percent": ELA_TAMPER_PERCENT,
+                 "abs_floor": ELA_ABS_FLOOR, "glare_mask": False},
+    "camera": {"z": 6.0, "min_cluster": 20, "critical_cluster": 60, "tamper_percent": 1.0,
+               "abs_floor": 0.6, "glare_mask": True},
+}
 
 # Primary biometric engine: OpenCV DNN (YuNet face detector + SFace 128-D face embedding,
 # both ONNX models run by cv2.dnn - no TensorFlow / PyTorch). Thresholds are cosine similarity
@@ -107,12 +121,63 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _load_bgr(image_path: str) -> np.ndarray:
-    """Load an image as BGR uint8, honouring EXIF orientation (phone photos)."""
-    with Image.open(image_path) as im:
+# Every layer except ELA / EXIF works on a copy whose longest side is at most this many
+# pixels. A 12 MP phone photo shrinks ~12x in pixel count, which is what keeps a full
+# screening near 1.5-2 s, while 1000 px still leaves crisp edges for OCR (the MRZ band is
+# upscaled again for Tesseract) and a portrait of 150+ px for the face model.
+MAX_WORK_SIDE = 1000
+
+ImageSource = Any   # file path, raw upload bytes, a file-like object or an already decoded BGR array
+
+
+def _as_file(src: ImageSource) -> Any:
+    """Something Image.open() accepts: raw bytes are wrapped in a BytesIO (in-memory scans)."""
+    if isinstance(src, (bytes, bytearray, memoryview)):
+        return io.BytesIO(bytes(src))
+    if hasattr(src, "seek"):
+        src.seek(0)
+    return src
+
+
+def downscale_long_side(bgr: np.ndarray, long_side: int = MAX_WORK_SIDE) -> np.ndarray:
+    """Shrink proportionally (INTER_AREA) so max(h, w) == long_side; smaller images are untouched."""
+    h, w = bgr.shape[:2]
+    if max(h, w) <= long_side:
+        return bgr
+    s = long_side / float(max(h, w))
+    return cv2.resize(bgr, (max(1, int(round(w * s))), max(1, int(round(h * s)))), interpolation=cv2.INTER_AREA)
+
+
+def decode_image(src: ImageSource, long_side: int = MAX_WORK_SIDE) -> np.ndarray:
+    """
+    Decode an upload to BGR uint8 and immediately downscale it so its longest side is at
+    most ``long_side`` px. Raw bytes go through cv2.imdecode; the EXIF orientation of phone
+    photos is honoured. Large JPEGs are first reduced inside the decoder (DCT scaling),
+    which avoids materialising all 12+ MP of a phone photo.
+    """
+    if isinstance(src, np.ndarray):
+        return downscale_long_side(src, long_side)
+    with Image.open(_as_file(src)) as im:
+        orientation = 1
+        try:
+            orientation = int(im.getexif().get(0x0112, 1) or 1)
+        except Exception:  # noqa: BLE001
+            orientation = 1
+        if (im.format or "").upper() in ("JPEG", "MPO") and orientation == 1 and isinstance(
+                src, (bytes, bytearray, memoryview)):
+            bgr = cv2.imdecode(np.frombuffer(bytes(src), np.uint8), cv2.IMREAD_COLOR)
+            if bgr is not None:
+                return downscale_long_side(bgr, long_side)
+        if (im.format or "").upper() == "JPEG":
+            im.draft("RGB", (long_side * 2, long_side * 2))   # DCT-domain 1/2..1/8 reduction, never below 2x target
         im = ImageOps.exif_transpose(im)
         rgb = np.asarray(im.convert("RGB"))
-    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    return downscale_long_side(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), long_side)
+
+
+def _load_bgr(image_path: ImageSource) -> np.ndarray:
+    """Load an image as BGR uint8 (EXIF orientation honoured), downscaled to MAX_WORK_SIDE."""
+    return decode_image(image_path)
 
 
 # =========================================================================== #
@@ -121,6 +186,7 @@ def _load_bgr(image_path: str) -> np.ndarray:
 ALIGN_MIN_AREA = 0.12        # document must cover at least 12% of the photo
 ALIGN_MAX_AREA = 0.92        # above this the document already fills the frame: keep the original
 ALIGN_WORK_SIDE = 1000       # contour search runs on a downscaled copy
+ALIGN_SOURCE_SIDE = 2000     # the perspective warp samples this copy (then capped at MAX_WORK_SIDE)
 
 
 def _order_corners(pts: np.ndarray) -> np.ndarray:
@@ -184,19 +250,25 @@ def _find_document_quad(bgr: np.ndarray) -> Tuple[Optional[np.ndarray], float, s
     return best[1], best[0], best[2]
 
 
-def auto_align_document(image_path: str, output_path: str) -> Dict[str, Any]:
+def auto_align_document(image_path: ImageSource, output_path: Optional[str] = None) -> Dict[str, Any]:
     """
     Detect the document's outer boundary in a photo (e.g. a passport lying on a desk,
     shot at an angle with a phone), then crop and perspective-warp it to a flat,
     straight rectangle. A scan or photo where the document already fills the frame
-    is left untouched. Writes the image used by OCR / MRZ / face matching to
-    output_path and returns what was done. ELA and EXIF always use the original
+    is left untouched. Returns what was done; ``image`` holds the (downscaled) BGR
+    array that OCR / MRZ / face matching read, and it is also written to output_path
+    when one is given (Privacy Shield scans pass none and stay in RAM). ELA and EXIF always use the original
     upload, because warping would erase the compression and metadata evidence.
     """
-    bgr = _load_bgr(image_path)
+    # The boundary is searched on a 1000 px copy, but the warp samples a 2000 px copy so a card
+    # that covers only part of a phone photo still keeps enough pixels for OCR. The result is
+    # capped at MAX_WORK_SIDE again.
+    bgr = decode_image(image_path, ALIGN_SOURCE_SIDE)
     h, w = bgr.shape[:2]
+    work = downscale_long_side(bgr, MAX_WORK_SIDE)
     info: Dict[str, Any] = {"applied": False, "reason": "", "coverage": None, "corners": None,
-                            "skew_degrees": None, "output_size": [w, h], "path": image_path}
+                            "skew_degrees": None, "output_size": [work.shape[1], work.shape[0]],
+                            "path": image_path if isinstance(image_path, str) else None, "image": work}
     quad, ratio, method = _find_document_quad(bgr)
     info["coverage"] = round(ratio, 3) if quad is not None else None
     if quad is None:
@@ -216,12 +288,15 @@ def auto_align_document(image_path: str, output_path: str) -> Dict[str, Any]:
         return info
     dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], dtype=np.float32)
     matrix = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], dtype=np.float32), dst)
-    warped = cv2.warpPerspective(bgr, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    warped = cv2.warpPerspective(bgr, matrix, (out_w, out_h), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+    warped = downscale_long_side(warped, MAX_WORK_SIDE)
+    out_h, out_w = warped.shape[:2]
     skew = float(np.degrees(np.arctan2(tr[1] - tl[1], tr[0] - tl[0])))
-    cv2.imwrite(output_path, warped, [cv2.IMWRITE_JPEG_QUALITY, 95])
-    info.update({"applied": True, "reason": f"document boundary found ({method}); cropped and straightened",
+    if output_path:
+        cv2.imwrite(output_path, warped, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    info.update({"applied": True, "image": warped, "reason": f"document boundary found ({method}); cropped and straightened",
                  "corners": [[int(x), int(y)] for x, y in (tl, tr, br, bl)], "skew_degrees": round(skew, 1),
-                 "output_size": [out_w, out_h], "path": output_path})
+                 "output_size": [out_w, out_h], "path": output_path or None})
     return info
 
 
@@ -330,7 +405,8 @@ def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, An
 # =========================================================================== #
 # LAYER 1 - ERROR LEVEL ANALYSIS
 # =========================================================================== #
-def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, Any]:
+def perform_ela_forensics(image_path: ImageSource, output_ela_path: Optional[str] = None,
+                          profile: str = "document") -> Dict[str, Any]:
     """
     Error Level Analysis.
 
@@ -344,8 +420,14 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
     normalised by its own edge energy (so ordinary text edges do not trigger),
     against a robust global baseline (median + MAD). Connected clusters of
     outlier blocks are reported as tampered regions.
+
+    ELA needs the upload's own 8x8 JPEG grid, so it reads the original bytes (not the
+    1000 px working copy). The heatmap is rendered at ELA_PREVIEW_SIDE and returned as
+    JPEG bytes (``heatmap_jpeg``); it is also written to output_ela_path when given.
     """
-    with Image.open(image_path) as im:
+    cfg = ELA_PROFILES.get(profile, ELA_PROFILES["document"])
+    drafted = False
+    with Image.open(_as_file(image_path)) as im:
         source_format = (im.format or "").upper()
         subsampling = -1
         if source_format == "JPEG":
@@ -353,18 +435,24 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
                 subsampling = int(JpegImagePlugin.get_sampling(im))
             except Exception:  # noqa: BLE001 - exotic JPEG variants
                 subsampling = -1
-        im = ImageOps.exif_transpose(im)
+        drafted = source_format == "JPEG" and im.size[0] * im.size[1] > ELA_MAX_PIXELS
+        if drafted:
+            im.draft("RGB", (ELA_REDUCED_SIDE, ELA_REDUCED_SIDE))     # fast DCT-domain reduction of phone photos
+        if int(im.getexif().get(0x0112, 1) or 1) != 1:
+            im = ImageOps.exif_transpose(im)
         original = im.convert("RGB")
     # Re-save with the SAME chroma subsampling as the upload so that colour edges
     # do not produce false error; unknown -> 4:2:0 (camera/web default).
     if subsampling not in (0, 1, 2):
         subsampling = 2
 
-    downscaled = False
+    downscaled = drafted
     w, h = original.size
-    if w * h > ELA_MAX_PIXELS:
-        factor = (ELA_MAX_PIXELS / float(w * h)) ** 0.5
-        original = original.resize((int(w * factor), int(h * factor)), Image.LANCZOS)
+    if w * h > ELA_MAX_PIXELS or (drafted and max(w, h) > ELA_REDUCED_SIDE):
+        # A resample destroys the camera's own block grid anyway, so a large phone photo is
+        # analysed on a reduced copy (re-saved once at q90 below) to keep this layer fast.
+        factor = ELA_REDUCED_SIDE / float(max(w, h))
+        original = original.resize((int(w * factor), int(h * factor)), Image.BILINEAR, reducing_gap=2.0)
         downscaled = True
         w, h = original.size
 
@@ -384,18 +472,27 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
     diff = cv2.absdiff(gray, cv2.cvtColor(res_rgb, cv2.COLOR_RGB2GRAY))   # H x W uint8
     del res_rgb, orig_rgb
 
-    # ---------------- Heatmap rendering ----------------
+    # ---------------- Heatmap rendering (preview size) ----------------
     max_diff = float(diff.max()) if diff.size else 0.0
     hist = np.bincount(diff.ravel(), minlength=256)
     cdf = np.cumsum(hist) / float(max(diff.size, 1))
     p995 = float(np.searchsorted(cdf, 0.995))
     amp_gain = 255.0 / max(p995, 1.0)
-    amplified = cv2.convertScaleAbs(diff, alpha=amp_gain)          # normalise + amplify
-    amplified = cv2.GaussianBlur(amplified, (5, 5), 0)
+    pv_scale = min(1.0, ELA_PREVIEW_SIDE / float(max(w, h)))
+    pv_size = (max(1, int(round(w * pv_scale))), max(1, int(round(h * pv_scale))))
+    # max-pool style shrink (dilate first) so thin hot edges stay visible in the small preview
+    k = max(1, int(round(1.0 / pv_scale)))
+    diff_pv = cv2.resize(cv2.dilate(diff, np.ones((k, k), np.uint8)) if k > 1 else diff, pv_size,
+                         interpolation=cv2.INTER_AREA)
+    amplified = cv2.convertScaleAbs(diff_pv, alpha=amp_gain)       # normalise + amplify
+    amplified = cv2.GaussianBlur(amplified, (3, 3), 0)
     heat = cv2.applyColorMap(amplified, cv2.COLORMAP_JET)
-    del amplified
-    overlay = cv2.addWeighted(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR), 0.35, heat, 0.75, 0)
-    del heat
+    gray_pv = cv2.resize(gray, pv_size, interpolation=cv2.INTER_AREA)
+    overlay = cv2.addWeighted(cv2.cvtColor(gray_pv, cv2.COLOR_GRAY2BGR), 0.35, heat, 0.75, 0)
+    del heat, amplified, diff_pv, gray_pv
+    glare = None
+    if cfg["glare_mask"]:
+        glare = (gray >= 248).astype(np.float32)                 # specular glare on a laminate
 
     # ---------------- Block statistics ----------------
     gx = cv2.convertScaleAbs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3), alpha=0.5)
@@ -426,6 +523,9 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
         # genuine text and printed MRZ glyphs stay inside their bin's spread; a
         # spliced patch saved at a different JPEG quality sits far outside it.
         textured = g_blocks > 4.0
+        if glare is not None:
+            glare_blocks = cv2.resize(glare[:hc, :wc], (bw, bh), interpolation=cv2.INTER_AREA)
+            textured &= glare_blocks < 0.05
         if textured.sum() < 16:
             textured = np.ones_like(textured, dtype=bool)
         e_vals = e_blocks[textured]
@@ -442,7 +542,7 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
             med = float(np.median(vals))
             mad = float(np.median(np.abs(vals - med))) * 1.4826
             zscore[sel] = (vals - med) / (mad + 0.05)
-        outlier = (zscore > ELA_Z_THRESHOLD) & (e_blocks > ELA_ABS_FLOOR) & textured
+        outlier = (zscore > cfg["z"]) & (e_blocks > cfg["abs_floor"]) & textured
         anomaly_mask = outlier.astype(np.uint8)
 
         # Keep only connected clusters (isolated blocks are compression noise)
@@ -455,7 +555,7 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
             count = int(members.sum())
             largest_cluster = max(largest_cluster, count)
             cluster_energy = float(e_blocks[members].mean()) if count else 0.0
-            if count >= ELA_MIN_CLUSTER_BLOCKS:
+            if count >= cfg["min_cluster"]:
                 kept[members] = 1
                 kept_largest = max(kept_largest, count)
                 x, y, bwid, bhei = stats[lab, :4]
@@ -476,27 +576,35 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
             med32 = float(np.median(vals32))
             peak_ratio = float(vals32.max()) / max(med32, 0.05)
             median_block_error = med32
-        tampered = bool(regions) and anomaly_percent >= ELA_TAMPER_PERCENT
+        tampered = bool(regions) and anomaly_percent >= cfg["tamper_percent"]
 
         # Outline suspicious regions on the heatmap
         for r in regions:
-            cv2.rectangle(overlay, (r["x"], r["y"]), (r["x"] + r["w"], r["y"] + r["h"]), (255, 255, 255), 3)
-            cv2.rectangle(overlay, (r["x"] - 3, r["y"] - 3), (r["x"] + r["w"] + 3, r["y"] + r["h"] + 3),
-                          (0, 0, 255), 2)
+            x0, y0 = int(r["x"] * pv_scale), int(r["y"] * pv_scale)
+            x1, y1 = int((r["x"] + r["w"]) * pv_scale), int((r["y"] + r["h"]) * pv_scale)
+            cv2.rectangle(overlay, (x0, y0), (x1, y1), (255, 255, 255), 2)
+            cv2.rectangle(overlay, (x0 - 2, y0 - 2), (x1 + 2, y1 + 2), (0, 0, 255), 1)
 
     integrity = 100.0 - min(100.0, anomaly_percent * 6.0 + (25.0 if tampered else 0.0))
     integrity = float(max(0.0, min(100.0, integrity)))
 
     label = "TAMPERING DETECTED" if tampered else "COMPRESSION CONSISTENT"
     color = (0, 0, 255) if tampered else (0, 200, 0)
-    cv2.rectangle(overlay, (0, 0), (min(w, 760), 54), (0, 0, 0), -1)
+    cv2.rectangle(overlay, (0, 0), (overlay.shape[1], 26), (0, 0, 0), -1)
     cv2.putText(overlay, f"ELA q{ELA_QUALITY} | {label} | anomaly {anomaly_percent:.2f}%",
-                (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2, cv2.LINE_AA)
+                (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
 
-    os.makedirs(os.path.dirname(os.path.abspath(output_ela_path)), exist_ok=True)
-    cv2.imwrite(output_ela_path, overlay, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, enc = cv2.imencode(".jpg", overlay, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    heatmap_jpeg = enc.tobytes() if ok else b""
+    if output_ela_path:
+        os.makedirs(os.path.dirname(os.path.abspath(output_ela_path)), exist_ok=True)
+        with open(output_ela_path, "wb") as fh:
+            fh.write(heatmap_jpeg)
+    strong = tampered and kept_largest >= cfg["critical_cluster"]
 
     return {
+        "profile": profile if profile in ELA_PROFILES else "document",
+        "critical_splice": bool(strong),
         "tampered": bool(tampered),
         "anomaly_percent": round(float(anomaly_percent), 3),
         "integrity_score": round(integrity, 2),
@@ -513,6 +621,7 @@ def perform_ela_forensics(image_path: str, output_ela_path: str) -> Dict[str, An
         "source_format": source_format,
         "downscaled": downscaled,
         "heatmap_path": output_ela_path,
+        "heatmap_jpeg": heatmap_jpeg,
         "note": ("Source is not a JPEG; ELA is less reliable on lossless/re-encoded images."
                  if source_format and source_format not in ("JPEG", "JPG", "MPO") else ""),
     }
@@ -971,7 +1080,7 @@ def _exif_dt(value: Any) -> Optional[datetime]:
         return None
 
 
-def analyze_image_metadata(image_path: str) -> Dict[str, Any]:
+def analyze_image_metadata(image_path: ImageSource) -> Dict[str, Any]:
     """
     Inspect EXIF (Pillow getexif) and embedded XMP for signs of editing:
       - Software / ProcessingSoftware / XMP CreatorTool naming an image editor
@@ -979,7 +1088,7 @@ def analyze_image_metadata(image_path: str) -> Dict[str, Any]:
     Missing metadata is reported but is not suspicious on its own: webcams, scanners
     and messaging apps often strip it.
     """
-    with Image.open(image_path) as im:
+    with Image.open(_as_file(image_path)) as im:
         exif = im.getexif()
         xmp_raw = im.info.get("xmp") or im.info.get("XML:com.adobe.xmp") or b""
         try:
@@ -1208,7 +1317,7 @@ def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
     }
 
 
-def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
+def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
     """
     OCR the Machine Readable Zone and verify every ICAO 9303 check digit.
 
@@ -1240,34 +1349,32 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
         out["ocr_error"] = f"OCR failure: {exc}"
 
     lines = _find_td3_lines(text)
-    # Multi-pass reading: a scanned page can make Tesseract drop or misread a glyph. Real MRZ
-    # readers re-read with different image processing and keep the read whose ICAO check digits
-    # agree best. A forged digit still fails in every pass, because the printed digit is wrong.
-    if out["ocr_ok"] and (lines is None or _mrz_check_score(*lines) < _mrz_check_total(lines[0])):
-        best_score = _mrz_check_score(*lines) if lines else -1
-        for variant in _mrz_band_variants(bgr):
+    # Fast path: one Tesseract pass (--oem 1 --psm 6) over the MRZ band. Only when that read
+    # leaves an ICAO check digit unconfirmed is line 2 re-read once at the MRZ's fixed glyph
+    # pitch (OCR-B is monospaced: 44 cells), which fixes the LSTM's habit of dropping a glyph
+    # inside runs such as '090<<<'. A forged digit fails in every read, because the printed
+    # digit itself is wrong, so the retry can never turn a forgery into a pass.
+    if out["ocr_ok"] and lines is not None and _mrz_check_score(*lines) < _mrz_check_total(lines[0]):
+        best_score = _mrz_check_score(*lines)
+        for variant in _mrz_band_variants(bgr)[:2]:
+            l2c = _mrz_cell_line2(variant, lines[1])
+            if l2c and _mrz_check_score(lines[0], l2c) > best_score:
+                lines, best_score = (lines[0], l2c), _mrz_check_score(lines[0], l2c)
+            if best_score >= _mrz_check_total(lines[0]):
+                break
+    elif out["ocr_ok"] and lines is None and "<<<" in text and _find_td1_lines(text) is None:
+        # A TD3-like zone is visibly there but the first read did not parse: one more binarisation
+        for variant in _mrz_band_variants(bgr)[:1]:
             try:
                 t2 = pytesseract.image_to_string(variant, config=TESSERACT_MRZ_CONFIG)
             except Exception:  # noqa: BLE001
                 continue
             cand = _find_td3_lines(t2)
-            if cand is None:
-                continue
-            sc = _mrz_check_score(*cand)
-            if sc > best_score:
-                lines, text, best_score = cand, t2, sc
-            if sc >= _mrz_check_total(cand[0]):
-                break
-        if lines is not None and best_score < _mrz_check_total(lines[0]):
-            for variant in _mrz_band_variants(bgr)[:2]:
-                l2c = _mrz_cell_line2(variant, lines[1])
-                if l2c and _mrz_check_score(lines[0], l2c) > best_score:
-                    lines, best_score = (lines[0], l2c), _mrz_check_score(lines[0], l2c)
-                if best_score >= _mrz_check_total(lines[0]):
-                    break
+            if cand is not None:
+                lines, text = cand, t2
     full_text = ""
-    if lines is None:
-        # Pass 2: whole document (also feeds the non-MRZ regex parser)
+    if lines is None and _find_td1_lines(text) is None:
+        # Pass 2: whole document (driving licence numbered fields / non-MRZ regex parser)
         try:
             full_text = pytesseract.image_to_string(_preprocess_for_ocr(bgr, 2000), config=TESSERACT_TEXT_CONFIG)
             out["ocr_ok"] = True
@@ -1367,10 +1474,12 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
                 bad = [k.replace("_", " ").upper() for k, v in dl["checksum_details"].items() if not v["valid"]]
                 out["forgery_alert"] = f"FORGERY ALERT: Licence number inconsistent ({', '.join(bad)})"
         else:
-            parsed = _regex_fallback_parse(full_text or text)
+            # No MRZ on the page: read the printed fields like General Photo ID mode does
+            parsed = parse_general_id_text(full_text or text)
             out.update(parsed)
-            out["parser"] = "REGEX-FALLBACK"
+            out["parser"] = "GENERAL-ID-OCR (no MRZ found)"
             out["mrz_found"] = False
+            out["fields_found"] = [k for k in ("surname", "dob", "doc_number", "expiry_date") if out.get(k)]
 
     if out["expiry_date"]:
         exp_d = date.fromisoformat(out["expiry_date"])
@@ -1390,6 +1499,162 @@ def extract_and_verify_mrz(image_path: str) -> Dict[str, Any]:
             out["visa"] = extract_visa_fields(bgr, out)
         except Exception as exc:  # noqa: BLE001 - printed visa fields are informative only
             out["visa"] = {"error": f"visa field OCR failed: {exc}"}
+    return out
+
+
+# =========================================================================== #
+# LAYER 2 (General Photo ID mode) - printed-field OCR, no MRZ required
+# =========================================================================== #
+# Ordered: the first pattern that matches wins. Labelled numbers beat bare patterns.
+_GENERAL_NUMBER_PATTERNS = (
+    ("LABELLED", re.compile(
+        r"(?:\bID|\bCARD|\bDOC(?:UMENT)?|\bLICEN[CS]E|\bDL|\bUSN|\bROLL|\bREG(?:ISTRATION)?|\bENROL+MENT|"
+        r"\bEMP(?:LOYEE)?|\bSTUDENT|\bPAN|\bAADHAAR|\bPERMANENT\s+ACCOUNT)\s*(?:NO\.?|NUMBER|NUM|#|N[O°º])?\s*"
+        r"[:.#/-]?\s*([A-Z0-9][A-Z0-9 /-]{3,20}[A-Z0-9])")),
+    ("PAN", re.compile(r"\b([A-Z]{5}\d{4}[A-Z])\b")),                              # Indian PAN
+    ("IN-DL", re.compile(r"\b([A-Z]{2}[- ]?\d{2}[- ]?(?:19|20)\d{2}[- ]?\d{7})\b")),  # Indian DL (Sarathi)
+    ("AADHAAR", re.compile(r"\b(\d{4}\s\d{4}\s\d{4})\b")),
+    ("USN", re.compile(r"\b(\d[A-Z]{2}\d{2}[A-Z]{2,3}\d{3})\b")),                    # VTU university number
+    ("GENERIC", re.compile(r"\b([A-Z]{1,3}\d{5,12}|\d{8,14})\b")),
+)
+_GENERAL_EXPIRY_LABELS = (r"VALID\s*(?:THRU|THROUGH|TILL|UNTIL|UPTO|UP\s*TO|TO)|VALIDITY(?:\s*\(NT\))?|"
+                          r"EXPIR[YE]S?|EXP(?:\.|\b)|DATE\s+OF\s+EXPIRY")
+_GENERAL_DOB_LABELS = r"DATE\s+OF\s+BIRTH|\bD\.?O\.?B\.?|\bBIRTH|\bBORN|YEAR\s+OF\s+BIRTH"
+_NAME_STOPWORDS = {"GOVERNMENT", "INDIA", "REPUBLIC", "DEPARTMENT", "INCOME", "TAX", "CARD", "IDENTITY",
+                   "UNIVERSITY", "INSTITUTE", "COLLEGE", "TECHNOLOGY", "LICENCE", "LICENSE", "DRIVING",
+                   "STUDENT", "PERMANENT", "ACCOUNT", "NUMBER", "SIGNATURE", "VALID", "FATHER", "ADDRESS"}
+
+
+def _labelled_date(lines: List[str], labels: str) -> Optional[date]:
+    for idx, l in enumerate(lines):
+        if re.search(labels, l):
+            tail = re.split(labels, l, maxsplit=1)[-1]
+            m = re.search(_DATE_TOKEN, tail)
+            if not m and idx + 1 < len(lines):
+                m = re.search(_DATE_TOKEN, lines[idx + 1])
+            if m:
+                d = _parse_any_date(m.group(1))
+                if d:
+                    return d
+    return None
+
+
+def parse_general_id_text(text: str) -> Dict[str, Any]:
+    """
+    Flexible field extraction for printed photo IDs without an MRZ (driving licences,
+    college / employee IDs, PAN-style cards). Only clearly labelled dates are used for
+    the expiry, so an issue date can never be mistaken for one.
+    """
+    up = (text or "").upper()
+    lines = [re.sub(r"\s+", " ", l).strip() for l in up.splitlines() if l.strip()]
+    base = _regex_fallback_parse(text or "")
+    out: Dict[str, Any] = {"doc_number": None, "number_format": None, "surname": base.get("surname"),
+                           "given_names": base.get("given_names"), "nationality": base.get("nationality"),
+                           "dob": None, "expiry_date": None, "document_type": "PHOTO_ID"}
+    if re.search(r"DRIVING|LICEN[CS]E|\bDL\b", up):
+        out["document_type"] = "DRIVING_LICENCE"
+    elif re.search(r"INCOME\s*TAX|PERMANENT\s*ACCOUNT", up):
+        out["document_type"] = "PAN_CARD"
+    elif re.search(r"STUDENT|COLLEGE|UNIVERSITY|INSTITUTE|\bUSN\b|ROLL", up):
+        out["document_type"] = "COLLEGE_ID"
+    elif re.search(r"EMPLOYEE|STAFF", up):
+        out["document_type"] = "EMPLOYEE_ID"
+
+    for fmt, pat in _GENERAL_NUMBER_PATTERNS:
+        for l in lines:
+            m = pat.search(l)
+            if not m:
+                continue
+            cand = re.sub(r"[ /-]", "", m.group(1))
+            if 5 <= len(cand) <= 16 and re.search(r"\d", cand) and not re.fullmatch(r"(19|20)\d{6}", cand):
+                if _parse_any_date(m.group(1)):
+                    continue                      # a date, not a number
+                out["doc_number"], out["number_format"] = cand, fmt
+                break
+        if out["doc_number"]:
+            break
+
+    dob = _labelled_date(lines, _GENERAL_DOB_LABELS)
+    exp = _labelled_date(lines, _GENERAL_EXPIRY_LABELS)
+    if dob is None:
+        dob = _parse_any_date(base["dob"]) if base.get("dob") else None
+        if dob is not None and exp is not None and dob >= exp:
+            dob = None
+    out["dob"] = dob.isoformat() if dob else None
+    out["expiry_date"] = exp.isoformat() if exp else None
+
+    if not out["surname"] and not out["given_names"]:
+        for idx, l in enumerate(lines):
+            m = re.match(r"^(?:FULL\s*)?NAME\s*[:./-]?\s*([A-Z][A-Z .']{2,60})?$", l)
+            if m:
+                val = (m.group(1) or (lines[idx + 1] if idx + 1 < len(lines) else "")).strip()
+                val = re.sub(r"[^A-Z .']", "", val).strip()
+                words = [w for w in val.split() if w not in _NAME_STOPWORDS]
+                if words:
+                    out["surname"] = words[-1]
+                    out["given_names"] = " ".join(words[:-1]) or None
+                    break
+    return out
+
+
+def extract_general_id_fields(image_path: ImageSource) -> Dict[str, Any]:
+    """
+    General Photo ID mode: one fast full-page OCR pass (--oem 1 --psm 6) over the printed
+    card, then flexible field extraction. A missing MRZ is expected here, never penalised.
+    A second OCR pass (plain greyscale) runs only if the first returned no text at all.
+    The Utopia specimen driving licence keeps its licence-number check digit.
+    """
+    bgr = _load_bgr(image_path)
+    out: Dict[str, Any] = {
+        "mode": "general", "mrz_found": False, "mrz_type": None, "mrz_lines": [], "checksum_valid": None,
+        "checksum_details": {}, "checksum_errors": [], "forgery_alert": None,
+        "doc_number": None, "surname": None, "given_names": None, "full_name": None,
+        "nationality": None, "issuing_state": None, "sex": None, "dob": None, "expiry_date": None,
+        "is_expired": None, "days_to_expiry": None, "document_type": None,
+        "parser": "GENERAL-ID-OCR", "ocr_ok": False, "raw_text": "",
+    }
+    text = ""
+    try:
+        text = pytesseract.image_to_string(_preprocess_for_ocr(bgr, 2000), config=TESSERACT_TEXT_CONFIG)
+        out["ocr_ok"] = True
+        if not text.strip():
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            text = pytesseract.image_to_string(gray, config=TESSERACT_TEXT_CONFIG)
+    except pytesseract.TesseractNotFoundError:
+        out["ocr_error"] = "Tesseract binary not installed on server"
+        return out
+    except Exception as exc:  # noqa: BLE001
+        out["ocr_error"] = f"OCR failure: {exc}"
+        return out
+    out["raw_text"] = text[:2000]
+
+    dl = parse_driving_licence(text)
+    if dl:
+        out.update({k: v for k, v in dl.items() if k != "fields"})
+        out["licence"] = {"categories": dl.get("categories"), "issue_date": dl.get("issue_date"),
+                          "number_check": dl.get("checksum_valid")}
+        out["parser"] = "GENERAL-ID-OCR+DL-NUMBER-CHECK"
+        out["mrz_found"] = False
+        if dl.get("checksum_valid") is False:
+            bad = [k.replace("_", " ").upper() for k, v in dl["checksum_details"].items() if not v["valid"]]
+            out["forgery_alert"] = f"FORGERY ALERT: Licence number inconsistent ({', '.join(bad)})"
+    else:
+        out.update(parse_general_id_text(text))
+
+    now = _utcnow().date()
+    if out.get("expiry_date"):
+        exp_d = date.fromisoformat(out["expiry_date"])
+        out["is_expired"] = exp_d < now
+        out["days_to_expiry"] = (exp_d - now).days
+    if out.get("dob"):
+        dob_d = date.fromisoformat(out["dob"])
+        out["age"] = now.year - dob_d.year - ((now.month, now.day) < (dob_d.month, dob_d.day))
+        if dob_d > now:
+            out["checksum_errors"].append("date of birth in the future")
+    names = [n for n in (out.get("given_names"), out.get("surname")) if n]
+    out["full_name"] = " ".join(names) if names else None
+    out["gender"] = {"M": "Male", "F": "Female", "X": "Unspecified"}.get((out.get("sex") or "").upper())
+    out["fields_found"] = [k for k in ("full_name", "dob", "doc_number", "expiry_date") if out.get(k)]
     return out
 
 
@@ -1694,8 +1959,14 @@ def compute_risk_verdict(
     duplicate_hits: Optional[List[Dict[str, Any]]] = None,
     metadata: Optional[Dict[str, Any]] = None,
     liveness: Optional[Dict[str, Any]] = None,
+    doc_mode: str = "passport",
 ) -> Dict[str, Any]:
     """
+    doc_mode "passport": full ICAO 9303 rules (MRZ check digits, expiry = CRITICAL).
+    doc_mode "general" : printed photo IDs (DL / college ID / PAN). A missing MRZ is
+    expected and never penalised; an expired card is a HIGH finding (re-check), not a
+    forgery. A passport-mode scan where no MRZ is present is scored the same way.
+
     Aggregate every layer into a 0-100 trust score, itemised flags and verdict.
 
       CLEAR  : score >= 75 and no CRITICAL flags
@@ -1710,7 +1981,8 @@ def compute_risk_verdict(
 
     # ---- Layer 1: ELA ----
     if ela.get("tampered"):
-        strong = int(ela.get("largest_flagged_cluster_blocks", 0)) >= ELA_CRITICAL_CLUSTER_BLOCKS
+        strong = bool(ela.get("critical_splice", int(ela.get("largest_flagged_cluster_blocks", 0))
+                                                     >= ELA_CRITICAL_CLUSTER_BLOCKS))
         flags.append(_flag("ELA_TAMPERING", "CRITICAL" if strong else "HIGH", "ELA TAMPERING DETECTED",
                            f"{len(ela.get('suspicious_regions', []))} spliced region(s) with inconsistent JPEG "
                            f"compression ({ela.get('anomaly_percent', 0):.2f}% of textured area).", 30, "ELA"))
@@ -1749,31 +2021,41 @@ def compute_risk_verdict(
                            30, "BIOMETRIC"))
 
     # ---- Layer 2: MRZ ----
+    general = doc_mode == "general" or (not mrz.get("mrz_found") and mrz.get("document_type") != "DL")
     if mrz.get("ocr_error") and not mrz.get("ocr_ok"):
         flags.append(_flag("OCR_FAILURE", "HIGH", "Document unreadable", mrz["ocr_error"], 30, "MRZ"))
-    if mrz.get("mrz_found"):
+    if mrz.get("document_type") == "DL" and mrz.get("checksum_valid") is False:
+        flags.append(_flag("LICENCE_NUMBER_MISMATCH", "CRITICAL", "LICENCE NUMBER INCONSISTENT",
+                           mrz.get("forgery_alert") or "Licence number does not match the holder's details.",
+                           45, "MRZ"))
+    elif mrz.get("document_type") == "DL" and doc_mode == "general":
+        pass                                   # licence number verified above; unreadable is not penalised here
+    elif general:
+        if mrz.get("doc_number"):
+            flags.append(_flag("GENERAL_ID_FIELDS", "INFO", "Printed ID fields read",
+                               "General photo ID: no machine-readable zone expected; fields were read from the "
+                               "printed card" + (f" ({', '.join(mrz.get('fields_found') or [])})"
+                                                 if mrz.get("fields_found") else "") + ".", 0, "MRZ"))
+        elif mrz.get("ocr_ok"):
+            flags.append(_flag("ID_NUMBER_NOT_READ", "LOW", "ID number not read",
+                               "The printed ID number could not be read; authenticity was judged on image quality, "
+                               "tamper forensics, face match and watchlist.", 5, "MRZ"))
+    elif mrz.get("mrz_found"):
         if mrz.get("checksum_valid") is False:
             flags.append(_flag("MRZ_CHECKSUM_FAILURE", "CRITICAL", "MRZ CHECKSUM FAILURE",
                                mrz.get("forgery_alert") or "FORGERY ALERT: MRZ Checksum Mismatch", 45, "MRZ"))
     elif mrz.get("document_type") == "DL":
         # Driving licences carry no MRZ; the licence number's own encoding and check digit are verified
-        if mrz.get("checksum_valid") is False:
-            flags.append(_flag("LICENCE_NUMBER_MISMATCH", "CRITICAL", "LICENCE NUMBER INCONSISTENT",
-                               mrz.get("forgery_alert") or "Licence number does not match the holder's details.",
-                               45, "MRZ"))
-        elif mrz.get("checksum_valid") is None:
+        if mrz.get("checksum_valid") is None:
             flags.append(_flag("NO_MRZ", "MEDIUM", "Licence number not verifiable",
                                "The licence number could not be read in full, so its check digit was not verified.",
                                15, "MRZ"))
-    else:
-        if mrz.get("doc_number"):
-            flags.append(_flag("NO_MRZ", "MEDIUM", "No machine-readable zone",
-                               "Fields read by regex fallback; check digits cannot be verified.", 15, "MRZ"))
-        elif mrz.get("ocr_ok"):
-            flags.append(_flag("NO_DOC_NUMBER", "HIGH", "Document number not found",
-                               "Neither an MRZ nor a recognisable ID number could be read.", 30, "MRZ"))
 
-    if mrz.get("is_expired"):
+    if mrz.get("is_expired") and general:
+        flags.append(_flag("EXPIRED_ID", "HIGH", "ID card past its validity date",
+                           f"Valid-thru date {mrz.get('expiry_date')} has passed "
+                           f"({abs(mrz.get('days_to_expiry') or 0)} days ago); the card needs renewal.", 30, "MRZ"))
+    elif mrz.get("is_expired"):
         flags.append(_flag("EXPIRED_DOCUMENT", "CRITICAL", "EXPIRED DOCUMENT",
                            f"Document expired on {mrz.get('expiry_date')} "
                            f"({abs(mrz.get('days_to_expiry') or 0)} days ago).", 35, "MRZ"))

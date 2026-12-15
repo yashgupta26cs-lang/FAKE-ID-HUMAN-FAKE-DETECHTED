@@ -22,6 +22,15 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
 **Technical details → Live engine transparency** shows the raw figures behind each verdict, for example
 `MRZ Composite Check: PASS · ELA Peak/Median Ratio: 3.16x · Biometric Cosine Sim: 0.94 · Watchlist Query: 0 hits`.
 
+## Demo Day build (v10)
+- **Portal**: top navigation *Home · Live Scanner · Where It's Used · How It Works · Uses & References*; opens on the Home page (no login), instant view switching, hash URLs (`/#scanner`). Strict design system: square corners everywhere, no decorative background art, no animations or sounds, one plain progress bar while a scan runs.
+- **Speed (about 0.4–1.3 s per scan locally)**: every upload is decoded once and shrunk so its longest side is 1000 px (`cv2.INTER_AREA`) before alignment, quality, OCR and face matching. OCR is one Tesseract pass (`--oem 1 --psm 6`); only when an ICAO check digit fails is MRZ line 2 re-read once at its fixed glyph pitch. OCR runs in a worker thread in parallel with ELA and face matching. `GET /api/health` returns `{"status": "ok"}` and the Home page pings it on load to wake a sleeping Render instance.
+- **ELA keeps the original JPEG grid** for scans up to 4.2 MP (resampling would erase the compression evidence of a splice); larger phone photos are reduced to 1000 px inside the JPEG decoder. The heatmap shown in the UI is rendered at 640 px.
+- **Document mode**: *Passport (MRZ Check)* runs full ICAO 9303 math. *General Photo ID (DL / College ID / PAN)* never penalises a missing MRZ, reads Name, DOB, ID number (labelled numbers, PAN, Indian DL, Aadhaar-style, VTU USN) and Valid Thru from the printed card, and uses a calibrated "camera" ELA profile (stronger outliers, larger clusters, laminate glare ignored). An expired photo ID is CHECK AGAIN, not FAKE. A passport-mode upload without an MRZ is scored the same way.
+- **Privacy Shield (on by default)**: `privacy_mode=true` processes both images in memory only (nothing written to `uploads/`), masks ID numbers everywhere in the response and PDF (`XXXX-XXXX-4821`), and stores only an anonymous audit row in SQLite (verdict, score, check codes; no name, number, dates or face vector). Duplicate-identity detection between Privacy Shield scans uses a RAM-only index (salted hash of the number + face vector, 1 h expiry, lost on restart).
+- **Visual proof** on the verdict: Panel A, ID portrait vs live capture with the match %; Panel B, uploaded document vs ELA tamper view. Images are returned inline (`proof` in the API response).
+- **Tests**: `python tests/verify_demo.py` (in-process) or `python tests/verify_demo.py --base-url https://veriborder-ai.onrender.com --max-seconds 8` checks health, all 12 specimens, a synthetic no-MRZ college ID with Privacy Shield, and watchlist add/delete.
+
 ## Using the web app
 1. **Upload document**: drag and drop the passport or ID data page (or click to browse).
 2. **Face verification**: switch between **Use webcam** (live camera + Capture, with a head-movement liveness check) and **Upload photo**.
@@ -43,6 +52,7 @@ generate_samples.py  10 scanned-style SPECIMEN documents + selfies -> sample_doc
 portraits/           synthetic StyleGAN faces used by the samples (CC BY-NC 4.0, see ATTRIBUTION.md)
 models/              YuNet + SFace ONNX models (MIT / Apache 2.0)
 static/              index.html, style.css, app.js (web app, no build step)
+tests/               verify_demo.py (end-to-end checks) + general_id_specimen.py (synthetic no-MRZ ID)
 Dockerfile           python:3.10-slim + Tesseract, serves on port 10000
 render.yaml          Render Blueprint (Docker web service, free plan)
 ```
@@ -106,7 +116,7 @@ curl -F document_image=@sample_docs/01_valid_india_passport.jpg \
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/` | Web app |
-| POST | `/api/screen` | `document_image` + `live_selfie` (multipart, optional `liveness` JSON from the webcam) → full JSON telemetry |
+| POST | `/api/screen` | `document_image` + `live_selfie` (multipart; optional `liveness` JSON from the webcam, `doc_mode` = `passport` / `general`, `privacy_mode` = `true` / `false`) → full JSON telemetry + inline `proof` images |
 | GET | `/api/logs` | Recent scans + counters (total, cleared, flagged, rejected) |
 | DELETE | `/api/logs` | Reset scan history |
 | GET | `/api/watchlist` | Watchlist entries (alias `/api/blacklist`) |
@@ -114,7 +124,7 @@ curl -F document_image=@sample_docs/01_valid_india_passport.jpg \
 | DELETE | `/api/watchlist/{doc_number}` | Remove an entry (404 if not listed) |
 | GET | `/api/report/{scan_id}` | On-demand PDF report (`VeriBorder_Report_<scan_id>.pdf`) of one of the last 60 verifications |
 | GET | `/api/samples` | The twelve test cases and whether their files are ready |
-| GET | `/api/health` | Health probe (used by Render) |
+| GET | `/api/health` | `{"status": "ok"}` wake-up / health probe (`?full=true` adds engine diagnostics) |
 | GET | `/docs` | Interactive API docs |
 
 ## Deploy to Render
