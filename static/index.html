@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
   <!-- ============================ TOP NAVIGATION ============================ -->
@@ -50,31 +50,53 @@
           </ul>
         </div>
 
-        <!-- Specimen preview: what a finished screening looks like. Click opens the scanner. -->
-        <a class="preview-card" href="#scanner" data-view="scanner" aria-label="Specimen screening result. Open the Live Scanner">
-          <div class="pc-head">
-            <span class="pc-id">SPECIMEN ID // ICAO TD3</span>
-            <span class="pc-time">Case 01 · UTO</span>
+        <!-- Signature visual: animated biometric face mesh (procedural template, not a real person) -->
+        <div class="hero-visual" aria-hidden="true">
+          <canvas class="face-mesh" id="face-mesh"></canvas>
+          <span class="hud hud-tl">BIOMETRIC LOCK <b>ACTIVE</b></span>
+          <span class="hud hud-tr">YuNet · SFace</span>
+          <div class="hud-readout">
+            <span>Landmarks <b>5 / 5</b></span>
+            <span>Embedding <b>128-D</b></span>
+            <span>Liveness <b>2-frame</b></span>
           </div>
-          <div class="pc-media">
-            <figure class="pc-doc"><img src="/samples/01_valid_india_passport.jpg" alt="" loading="eager" onerror="this.parentNode.classList.add('is-missing')"></figure>
-            <div class="pc-faces">
-              <img src="/samples/01_selfie_valid.jpg" alt="" onerror="this.style.visibility='hidden'">
-              <span class="pc-match">93% Certain Match</span>
-            </div>
-          </div>
-          <ul class="pc-rows">
-            <li><span class="ok-ico" aria-hidden="true"></span>Image Sharpness &amp; Lighting<b>Passed</b></li>
-            <li><span class="ok-ico" aria-hidden="true"></span>MRZ Checksum &amp; Expiry<b>Valid</b></li>
-            <li><span class="ok-ico" aria-hidden="true"></span>Pixel Tamper &amp; EXIF Forensics<b>Clean</b></li>
-            <li><span class="ok-ico" aria-hidden="true"></span>Biometric Face Match<b>93% Certain Match</b></li>
-          </ul>
-          <div class="pc-verdict">
-            <span class="pc-badge">REAL — VERIFIED</span>
-            <span class="pc-score">Trust score <b>100/100</b></span>
-          </div>
-          <span class="pc-open">Try it on the 12 test specimens <span class="arrow" aria-hidden="true">-&gt;</span></span>
-        </a>
+          <i class="bracket b-tl"></i><i class="bracket b-tr"></i><i class="bracket b-bl"></i><i class="bracket b-br"></i>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-dark">
+      <div class="wrap sample-grid">
+        <div class="sample-copy">
+          <p class="kicker">// Real output · Specimen 01</p>
+          <h2>One upload. Six engines. One clear verdict.</h2>
+          <p>This is the actual result the scanner returns for test specimen 01: every engine passed, the live face matched the passport portrait at 93% cosine similarity, and the trust score is 100. Load the same specimen in the Live Scanner and you will get the same numbers.</p>
+          <a class="btn btn-primary" href="#scanner" data-view="scanner">Run it yourself <span class="arrow" aria-hidden="true">-&gt;</span></a>
+        </div>
+    <a class="preview-card" href="#scanner" data-view="scanner" aria-label="Specimen screening result. Open the Live Scanner">
+      <div class="pc-head">
+        <span class="pc-id">SPECIMEN ID // ICAO TD3</span>
+        <span class="pc-time">Case 01 · UTO</span>
+      </div>
+      <div class="pc-media">
+        <figure class="pc-doc"><img src="/samples/01_valid_india_passport.jpg" alt="" loading="eager" onerror="this.parentNode.classList.add('is-missing')"></figure>
+        <div class="pc-faces">
+          <img src="/samples/01_selfie_valid.jpg" alt="" onerror="this.style.visibility='hidden'">
+          <span class="pc-match">93% Certain Match</span>
+        </div>
+      </div>
+      <ul class="pc-rows">
+        <li><span class="ok-ico" aria-hidden="true"></span>Image Sharpness &amp; Lighting<b>Passed</b></li>
+        <li><span class="ok-ico" aria-hidden="true"></span>MRZ Checksum &amp; Expiry<b>Valid</b></li>
+        <li><span class="ok-ico" aria-hidden="true"></span>Pixel Tamper &amp; EXIF Forensics<b>Clean</b></li>
+        <li><span class="ok-ico" aria-hidden="true"></span>Biometric Face Match<b>93% Certain Match</b></li>
+      </ul>
+      <div class="pc-verdict">
+        <span class="pc-badge">REAL — VERIFIED</span>
+        <span class="pc-score">Trust score <b>100/100</b></span>
+      </div>
+      <span class="pc-open">Try it on the 12 test specimens <span class="arrow" aria-hidden="true">-&gt;</span></span>
+    </a>
       </div>
     </section>
 
@@ -82,25 +104,25 @@
       <div class="wrap">
         <div class="section-cards">
           <a class="s-card" href="#scanner" data-view="scanner">
-            <span class="s-num">01</span>
+            <span class="s-num">// 01</span>
             <h2>Look at AI (Live Scanner)</h2>
             <p>Screen a passport or photo ID with a webcam or selfie and see the evidence behind the verdict.</p>
             <span class="s-go">Open scanner <span class="arrow" aria-hidden="true">-&gt;</span></span>
           </a>
           <a class="s-card" href="#where-used" data-view="where-used">
-            <span class="s-num">02</span>
+            <span class="s-num">// 02</span>
             <h2>Where Are These Systems Used?</h2>
             <p>Airport e-gates, bank Video-KYC onboarding and international border checkpoints.</p>
             <span class="s-go">See deployments <span class="arrow" aria-hidden="true">-&gt;</span></span>
           </a>
           <a class="s-card" href="#how-it-works" data-view="how-it-works">
-            <span class="s-num">03</span>
+            <span class="s-num">// 03</span>
             <h2>How Does It Work?</h2>
             <p>The six-stage pipeline from capture to audit PDF, with what each confidence score means.</p>
             <span class="s-go">View pipeline <span class="arrow" aria-hidden="true">-&gt;</span></span>
           </a>
           <a class="s-card" href="#uses-refs" data-view="uses-refs">
-            <span class="s-num">04</span>
+            <span class="s-num">// 04</span>
             <h2>Uses &amp; References</h2>
             <p>Where the system helps, and the official standards and open-source engines it is built on.</p>
             <span class="s-go">Read references <span class="arrow" aria-hidden="true">-&gt;</span></span>
@@ -538,6 +560,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=12" defer></script>
+  <script src="/static/app.js?v=13" defer></script>
 </body>
 </html>

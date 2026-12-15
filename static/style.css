@@ -560,3 +560,104 @@ select:disabled { color: var(--slate-400); cursor: wait; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ================================================================ v13 signature layer
+   Blueprint grid + guilloché security texture on dark heads, animated face mesh hero,
+   specimen band, focus-bracket hovers, stamp verdict. */
+
+/* blueprint grid and guilloché texture */
+.hero, .page-head, .band-dark { isolation: isolate; overflow: hidden; }
+.hero::before, .page-head::before, .band-dark::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 90% at 70% 40%, #000 30%, transparent 85%);
+          mask-image: radial-gradient(ellipse 80% 90% at 70% 40%, #000 30%, transparent 85%);
+}
+.hero::after, .page-head::after, .band-dark::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 70%; z-index: -1; pointer-events: none;
+  background: url("/static/guilloche.svg?v=13") center bottom / 100% 100% no-repeat;
+  opacity: 0.11;
+}
+.page-head::after { height: 100%; opacity: 0.08; }
+
+/* hero visual: the face mesh */
+.hero { padding: 64px 0 72px; }
+.hero-visual { position: relative; height: 560px; border: 1px solid rgba(148, 163, 184, 0.16); background: radial-gradient(closest-side at 50% 48%, rgba(37, 99, 235, 0.16), transparent 75%), rgba(9, 13, 22, 0.35); }
+.face-mesh { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hud { position: absolute; z-index: 2; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; color: var(--slate-400); padding: 5px 8px; background: rgba(9, 13, 22, 0.7); border: 1px solid rgba(148, 163, 184, 0.2); }
+.hud b { color: #34D399; font-weight: 700; margin-left: 6px; }
+.hud-tl { top: 16px; left: 16px; }
+.hud-tr { top: 16px; right: 16px; color: var(--cobalt-light); }
+.hud-readout { position: absolute; z-index: 2; left: 16px; right: 16px; bottom: 16px; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid rgba(148, 163, 184, 0.2); background: rgba(9, 13, 22, 0.78); }
+.hud-readout span { padding: 9px 12px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--slate-400); text-transform: uppercase; }
+.hud-readout span + span { border-left: 1px solid rgba(148, 163, 184, 0.2); }
+.hud-readout b { display: block; margin-top: 2px; font-size: 15px; color: var(--white); letter-spacing: 0; }
+.bracket { position: absolute; z-index: 1; width: 26px; height: 26px; border: 0 solid var(--cobalt-light); pointer-events: none; }
+.b-tl { top: 60px; left: 14%; border-top-width: 2px; border-left-width: 2px; }
+.b-tr { top: 60px; right: 14%; border-top-width: 2px; border-right-width: 2px; }
+.b-bl { bottom: 84px; left: 14%; border-bottom-width: 2px; border-left-width: 2px; }
+.b-br { bottom: 84px; right: 14%; border-bottom-width: 2px; border-right-width: 2px; }
+
+/* specimen band */
+.band-dark { position: relative; color: var(--white); background: linear-gradient(180deg, var(--ink-900), var(--ink-950)); padding: 72px 0; }
+.sample-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+.sample-copy h2 { font-size: clamp(26px, 3vw, 36px); font-weight: 800; letter-spacing: -0.025em; line-height: 1.15; }
+.sample-copy p:not(.kicker) { margin: 16px 0 26px; color: #CBD5E1; font-size: 16px; max-width: 520px; }
+.band-dark .preview-card { box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5); }
+
+/* focus-bracket hover on cards: camera focus corners snap in */
+.s-card, .deploy, .stage, .use, .preview-card { position: relative; }
+.s-card::after, .deploy::after, .stage::after, .use::after, .preview-card::after {
+  content: ""; position: absolute; inset: -7px; pointer-events: none; opacity: 0;
+  background:
+    linear-gradient(var(--cobalt), var(--cobalt)) top left / 16px 2px,
+    linear-gradient(var(--cobalt), var(--cobalt)) top left / 2px 16px,
+    linear-gradient(var(--cobalt), var(--cobalt)) top right / 16px 2px,
+    linear-gradient(var(--cobalt), var(--cobalt)) top right / 2px 16px,
+    linear-gradient(var(--cobalt), var(--cobalt)) bottom left / 16px 2px,
+    linear-gradient(var(--cobalt), var(--cobalt)) bottom left / 2px 16px,
+    linear-gradient(var(--cobalt), var(--cobalt)) bottom right / 16px 2px,
+    linear-gradient(var(--cobalt), var(--cobalt)) bottom right / 2px 16px;
+  background-repeat: no-repeat;
+  transform: scale(1.04);
+  transition: opacity var(--t) var(--ease), transform var(--t) var(--ease);
+}
+.s-card:hover::after, .deploy:hover::after, .stage:hover::after, .use:hover::after, .preview-card:hover::after { opacity: 1; transform: scale(1); }
+.band-dark .preview-card::after { background-color: transparent; }
+
+/* stamp verdict on the uploaded document */
+.stamp-host { position: relative; }
+.stamp {
+  position: absolute; left: 50%; top: 38%; z-index: 2;
+  padding: 6px 14px; font-family: var(--mono); font-size: clamp(18px, 2.4vw, 28px); font-weight: 800; letter-spacing: 0.12em; white-space: nowrap;
+  border: 3px double currentColor; background: rgba(255, 255, 255, 0.82);
+  transform: translate(-50%, -50%) rotate(-9deg);
+  animation: stamp-thud 420ms var(--ease) 150ms both;
+  mix-blend-mode: multiply;
+}
+.stamp.is-real { color: var(--emerald); }
+.stamp.is-fake { color: var(--crimson); }
+.stamp.is-review { color: var(--amber); }
+@keyframes stamp-thud {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(-16deg) scale(2.1); }
+  65% { opacity: 1; transform: translate(-50%, -50%) rotate(-8deg) scale(0.94); }
+  100% { opacity: 1; transform: translate(-50%, -50%) rotate(-9deg) scale(1); }
+}
+
+/* verdict banner gets the security texture too */
+.verdict { position: relative; isolation: isolate; overflow: hidden; }
+.verdict::after { content: ""; position: absolute; inset: 0; z-index: -1; background: url("/static/guilloche.svg?v=13") center / 100% 160% no-repeat; opacity: 0.16; filter: brightness(3) saturate(0); }
+
+@media (max-width: 1080px) {
+  .hero-visual { height: 460px; }
+  .sample-grid { grid-template-columns: 1fr; gap: 36px; }
+}
+@media (max-width: 640px) {
+  .hero-visual { height: 400px; }
+  .hud-readout span { padding: 7px 8px; font-size: 10px; }
+  .hud-readout b { font-size: 13px; }
+  .hud-tr { display: none; }
+}

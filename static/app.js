@@ -895,7 +895,10 @@
     out.push(el("section", { class: "proof-panel" },
       el("h3", { class: "proof-title", text: "Document Tamper Analysis" }),
       el("div", { class: "proof-pair" },
-        el("figure", null, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"), el("figcaption", { text: "Uploaded document" })),
+        el("figure", { class: "stamp-host" }, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"),
+          el("span", { class: `stamp is-${data.quality_gate ? "review" : verdictKind(data.verdict_code || data.verdict)}`, "aria-hidden": "true",
+            text: data.quality_gate ? "RETAKE" : VERDICTS[verdictKind(data.verdict_code || data.verdict)].short }),
+          el("figcaption", { text: "Uploaded document" })),
         el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis view", "proof-doc"), el("figcaption", { text: "ELA tamper analysis" }))),
       el("p", { class: "proof-score" }, data.quality_gate
         ? el("span", { class: "hint", text: "Forensics were skipped because the photo quality was too low." })
@@ -1375,6 +1378,142 @@
     }
   });
 
+  // ------------------------------------------------------------------ hero face mesh (canvas)
+  // A procedural low-poly face template (static/face-mesh.json, not a real person) drawn with a
+  // gentle 3D turn, a draw-in on load and a scan line. Paused when off screen or the tab is hidden;
+  // a single still frame when the visitor prefers reduced motion.
+  function startFaceMesh() {
+    const canvas = $("face-mesh");
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let mesh = null, W = 0, H = 0, dpr = 1, raf = 0, visible = true, t0 = performance.now();
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = r.width; H = r.height;
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+      if (still && mesh) draw(6000);
+    }
+
+    function prepare(data) {
+      const pts = data.points;
+      const feature = new Set();
+      Object.values(data.strokes).forEach((s) => s.forEach((i) => feature.add(i)));
+      // Deterministic sparse look: drop some interior cheek / forehead triangles, never feature ones
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      const tris = data.tris.map((tr) => {
+        const cy = (pts[tr[0]][1] + pts[tr[1]][1] + pts[tr[2]][1]) / 3;
+        const nearFeature = tr.some((i) => feature.has(i));
+        return { v: tr, cy, keep: nearFeature || rnd() > 0.28, shard: !nearFeature && rnd() > 0.93 };
+      }).filter((tr) => tr.keep);
+      tris.sort((a, b) => a.cy - b.cy);
+      tris.forEach((tr, i) => { tr.delay = (i / tris.length) * 1500 + (tr.shard ? 400 : 0); tr.phase = rnd() * 6.28; });
+      return { pts, tris, strokes: Object.values(data.strokes), marks: data.landmarks };
+    }
+
+    function draw(now) {
+      const t = now - t0;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const top = 58, bottom = 84;   // keep clear of the HUD labels and readout
+      const scale = Math.min(W / 1.35, (H - top - bottom) / 1.32);
+      const ox = W / 2, oy = top + (H - top - bottom - 1.3 * scale) / 2;
+      const yaw = still ? -0.18 : Math.sin(t / 2600) * 0.24 - 0.06;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const P = mesh.pts.map(([x, y, z]) => [ox + ((x - 0.5) * cosY + z * sinY) * scale, oy + y * scale]);
+      const scanY = still ? -1 : oy + (((t / 3600) % 1) * 1.45 - 0.08) * scale;
+
+      for (const tr of mesh.tris) {
+        const k = still ? 1 : Math.min(1, Math.max(0, (t - tr.delay) / 500));
+        if (k <= 0) continue;
+        let [a, b, c] = tr.v.map((i) => P[i]);
+        if (tr.shard) {   // a few triangles drift outward, like the mesh is still assembling
+          const cx = (a[0] + b[0] + c[0]) / 3, cy = (a[1] + b[1] + c[1]) / 3;
+          const d = (still ? 0.5 : 0.5 + 0.5 * Math.sin(t / 1400 + tr.phase)) * 0.09 * scale;
+          const nx = (cx - ox) / scale, ny = (cy - oy - 0.55 * scale) / scale;
+          const len = Math.hypot(nx, ny) || 1;
+          const dx = (nx / len) * d, dy = (ny / len) * d;
+          a = [a[0] + dx, a[1] + dy]; b = [b[0] + dx, b[1] + dy]; c = [c[0] + dx, c[1] + dy];
+        }
+        const cy = (a[1] + b[1] + c[1]) / 3;
+        const near = Math.max(0, 1 - Math.abs(cy - scanY) / (0.09 * scale));
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.closePath();
+        if (near > 0) { ctx.fillStyle = `rgba(37,99,235,${0.16 * near * k})`; ctx.fill(); }
+        ctx.strokeStyle = near > 0
+          ? `rgba(${Math.round(148 - 52 * near)},${Math.round(163 + 2 * near)},${Math.round(184 + 66 * near)},${(0.3 + 0.6 * near) * k})`
+          : `rgba(148,163,184,${0.3 * k})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      const strokeK = still ? 1 : Math.min(1, Math.max(0, (t - 900) / 900));
+      if (strokeK > 0) {
+        ctx.strokeStyle = `rgba(226,232,240,${0.85 * strokeK})`;
+        ctx.lineWidth = 1.4;
+        for (const s of mesh.strokes) {
+          ctx.beginPath();
+          s.forEach((i, j) => (j ? ctx.lineTo(P[i][0], P[i][1]) : ctx.moveTo(P[i][0], P[i][1])));
+          ctx.stroke();
+        }
+      }
+
+      const markK = still ? 1 : Math.min(1, Math.max(0, (t - 1700) / 500));
+      if (markK > 0) {
+        mesh.marks.forEach((i, j) => {
+          const [x, y] = P[i];
+          const pulse = still ? 0 : (t / 1600 + j * 0.2) % 1;
+          ctx.fillStyle = `rgba(96,165,250,${markK})`;
+          ctx.fillRect(x - 3, y - 3, 6, 6);
+          if (!still) {
+            ctx.strokeStyle = `rgba(96,165,250,${(1 - pulse) * 0.7 * markK})`;
+            const r = 5 + pulse * 14;
+            ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+          }
+        });
+      }
+
+      if (!still && scanY > oy - 20 && scanY < oy + 1.36 * scale) {
+        const g = ctx.createLinearGradient(0, scanY - 26, 0, scanY + 2);
+        g.addColorStop(0, "rgba(37,99,235,0)");
+        g.addColorStop(1, "rgba(96,165,250,0.35)");
+        ctx.fillStyle = g;
+        ctx.fillRect(ox - 0.62 * scale, scanY - 26, 1.24 * scale, 28);
+        ctx.fillStyle = "rgba(147,197,253,0.9)";
+        ctx.fillRect(ox - 0.62 * scale, scanY, 1.24 * scale, 1.5);
+      }
+    }
+
+    function loop(now) {
+      raf = 0;
+      if (!visible || document.hidden) return;
+      draw(now);
+      raf = requestAnimationFrame(loop);
+    }
+    function kick() { if (!still && !raf && visible && !document.hidden && mesh) raf = requestAnimationFrame(loop); }
+
+    fetch("/static/face-mesh.json?v=13").then((r) => r.json()).then((data) => {
+      mesh = prepare(data);
+      resize();
+      t0 = performance.now();
+      if (still) draw(6000); else kick();
+    }).catch(() => { /* decorative only */ });
+
+    window.addEventListener("resize", () => { resize(); });
+    document.addEventListener("visibilitychange", kick);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver((entries) => {
+        visible = entries[0].isIntersecting;
+        kick();
+      }).observe(canvas);
+    }
+    // re-measure when the Home view is shown again (hidden views have zero size)
+    return () => { resize(); kick(); };
+  }
+  const refreshMesh = startFaceMesh();
+
   // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
   // Instant view switching: plain show/hide, no transitions. The hash keeps the back button working.
   const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
@@ -1390,6 +1529,7 @@
       }
     });
     if (key !== "scanner") stopCamera();
+    if (key === "home" && refreshMesh) requestAnimationFrame(refreshMesh);
     if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
     window.scrollTo(0, 0);
   }
