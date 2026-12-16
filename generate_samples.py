@@ -797,6 +797,20 @@ def render_driving_licence(doc: Doc) -> Image.Image:
     return page
 
 
+def swap_card_photo(page: Image.Image, box: Tuple[int, int, int, int], intruder: Image.Image,
+                    seed: int) -> Image.Image:
+    """Paste a different person's photo over an ID-1 card portrait (phone-camera noise,
+    different JPEG quality, slightly off the 8x8 grid): the classic fake-licence splice."""
+    rng = np.random.default_rng(seed)
+    x, y, w, h = box
+    photo = id_photo(intruder, w + 8, h + 8, warmth=0.06)
+    arr = np.asarray(photo).astype(np.float32) + rng.normal(0, 6.5, (h + 8, w + 8, 3))
+    photo = jpeg_cycle(Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)), 97)
+    out = page.copy()
+    out.paste(photo, (x - 3, y - 3))
+    return out
+
+
 def metadata_edit(scan: Image.Image) -> Image.Image:
     """'Touch-up' in a photo editor: a global levels / contrast change, re-exported.
     No splice, so ELA stays clean: only the file's metadata gives the edit away."""
@@ -833,7 +847,21 @@ CASES = [
      "Expired on 11 May 2022"),
     ("12_duplicate_identity_passport.jpg", "01_selfie_valid.jpg", "FAKE", "threat", "Duplicate identity (run #01 first)",
      "Same face as #01 under another name and number"),
+    # Real-world inspired forgeries. Names on the documents are fictional, faces are the same
+    # synthetic StyleGAN portraits; the labels only say which well-known case inspired them.
+    ("13_cloned_specimen_passport.jpg", "13_selfie_impostor.jpg", "FAKE", "threat",
+     "Cloned specimen passport Z4829104 (swapped photo + altered DOB)",
+     "Portrait replaced and birth month retyped 05 -> 09 without fixing the ICAO check digit"),
+    ("14_forged_crew_travel_id.jpg", "14_selfie_holder.jpg", "FAKE", "threat",
+     "Forged crew travel ID, Frank Abagnale-inspired (watchlisted, edited)",
+     "Number C19630417 is on the watchlist as a revoked forged credential; file re-exported from Photoshop"),
+    ("15_fake_driving_licence.jpg", "15_selfie_holder.jpg", "FAKE", "threat",
+     "Fake driving licence, McLovin-inspired (General Photo ID mode)",
+     "Portrait spliced in; licence number encodes a different birth date than the one printed"),
 ]
+
+# Document mode the UI should select for a case (default: passport)
+CASE_MODES = {"15_fake_driving_licence.jpg": "general"}
 
 
 def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dict]:
@@ -897,6 +925,32 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
     save_edit(metadata_edit(scans["02"]), P(F["09"]), seq=2,
               software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:04 16:20:44")
 
+    # 13: the hero specimen Z4829104 cloned: impostor photo pasted in, birth month retyped
+    d13 = Doc("india", "SPECIMEN", "VERIBORDER", "Z4829104", "M", "1999-05-14", "2031-12-29", "2021-12-30",
+              "PUNE", "MUMBAI", "h", seed=1313)
+    scan13 = scanner(render(d13), seed=1320)
+    tmp = io.BytesIO()
+    scan13.save(tmp, "JPEG", quality=SCAN_QUALITY, subsampling=SCAN_SUBSAMPLING)
+    tmp.seek(0)
+    scan13 = Image.open(tmp).convert("RGB")
+    forged13 = forge_dob(swap_photo(scan13, d13, load_portrait("g"), seed=1331), d13, "1999-09-14", seed=1332)
+    save_edit(forged13, P(F["13"]), seq=13, software="GIMP 2.10.36", modified="2026:12:10 23:02:11")
+    # 14: forged crew travel ID, re-exported from Photoshop; its number is on the watchlist
+    d14 = Doc("uk", "HALE", "CONRAD JAMES", "C19630417", "M", "1968-04-12", "2031-08-20", "2021-08-21",
+              "EASTGATE", "UTO PASSPORT OFFICE", "f", seed=1414)
+    save_edit(metadata_edit(scanner(render(d14), seed=1421)), P(F["14"]), seq=14,
+              software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:11 02:14:09")
+    # 15: fake driving licence: licence number built for another birth date, portrait spliced
+    d15 = Doc("eu", "DAWSON", "KEVIN MARC", "", "M", "1990-06-03", "2031-06-03", "2021-06-04",
+              "HONOLULU", "UTO DVLA", "d", seed=1515)
+    d15.number = licence_number(d15.surname, d15.given, "1981-06-03", d15.sex)
+    tmp = io.BytesIO()
+    scanner(render_driving_licence(d15), seed=1522).save(tmp, "JPEG", quality=SCAN_QUALITY, subsampling=SCAN_SUBSAMPLING)
+    tmp.seek(0)
+    scan15 = Image.open(tmp).convert("RGB")       # genuine-looking scan first, then the splice
+    save_edit(swap_card_photo(scan15, (80, 210, 330, 424), load_portrait("g"), seed=1531), P(F["15"]), seq=15,
+              software="Adobe Photoshop 25.3 (Windows)", modified="2026:12:12 19:40:31")
+
     selfies = {
         "01_selfie_valid.jpg": ("a", 11, 1.08, (0.01, 0.02), 2.0, 1.05, 0.03),
         "02_selfie_valid.jpg": ("b", 22, 1.10, (-0.01, 0.01), -1.5, 0.96, 0.02),
@@ -905,12 +959,16 @@ def generate(out_dir: str, portraits_dir: Optional[str] = None) -> Dict[str, dic
         "07_selfie_holder.jpg": ("d", 66, 1.09, (0.01, 0.01), -2.0, 1.02, 0.01),
         "10_selfie_holder.jpg": ("f", 88, 1.07, (-0.01, 0.02), 1.0, 0.97, 0.03),
         "11_selfie_holder.jpg": ("g", 99, 1.10, (0.0, 0.01), -1.0, 1.03, 0.0),
+        "13_selfie_impostor.jpg": ("g", 131, 1.08, (0.01, 0.0), 1.5, 1.01, 0.02),
+        "14_selfie_holder.jpg": ("f", 141, 1.09, (0.0, 0.02), -1.0, 0.98, 0.01),
+        "15_selfie_holder.jpg": ("g", 151, 1.07, (-0.01, 0.01), 1.0, 1.02, 0.02),
     }
     for name, (key, seed, zoom, shift, angle, bright, warm) in selfies.items():
         live_selfie(load_portrait(key), seed, zoom, shift, angle, bright, warm).save(
             P(name), "JPEG", quality=88, subsampling=2)
 
-    manifest = {c[0]: {"selfie": c[1], "expected": c[2], "group": c[3], "label": c[4], "how": c[5]} for c in CASES}
+    manifest = {c[0]: {"selfie": c[1], "expected": c[2], "group": c[3], "label": c[4], "how": c[5],
+                       "doc_mode": CASE_MODES.get(c[0], "passport")} for c in CASES}
     with open(P("manifest.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2)
     return manifest

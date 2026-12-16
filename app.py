@@ -70,7 +70,8 @@ def _load_sample_cases() -> tuple:
     out = []
     for doc, selfie, expected, group, label, how in generate_samples.CASES:
         out.append({"id": doc.split(".")[0], "label": label, "expected": expected, "group": group,
-                    "how": how, "document": doc, "selfie": selfie})
+                    "how": how, "document": doc, "selfie": selfie,
+                    "doc_mode": getattr(generate_samples, "CASE_MODES", {}).get(doc, "passport")})
     return tuple(out)
 
 

@@ -45,6 +45,8 @@ SEED_BLACKLIST = [
      "LOST/STOLEN PASSPORT - holder reported loss, document revoked", "YELLOW", "2025-06-05"),
     ("K90218374", "ANA LUCIA FERREIRA", "BRA",
      "BORDER WATCHLIST - prior immigration fraud, mandatory secondary", "ORANGE", "2024-04-22"),
+    ("C19630417", "CONRAD JAMES HALE", "UTO",
+     "REVOKED / FORGED CREDENTIAL - forged airline crew travel ID", "RED", "2025-09-10"),
 ]
 
 

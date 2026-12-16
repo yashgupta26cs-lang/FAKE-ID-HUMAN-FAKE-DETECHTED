@@ -1267,6 +1267,22 @@ def _dl_date(s: str) -> Optional[date]:
         return None
 
 
+def _normalise_dl_number(number: str) -> str:
+    """Undo the usual OCR letter/digit swaps by position: surname and initials are letters
+    (or 9 padding), the birth-date block is digits."""
+    if len(number) != 15:
+        return number
+    to_letter = {"0": "O", "1": "I", "5": "S", "8": "B"}
+    to_digit = {"O": "0", "D": "0", "I": "1", "L": "1", "S": "5", "B": "8", "Z": "2"}
+    chars = list(number)
+    for i in list(range(0, 5)) + [11, 12]:
+        if chars[i] != "9":
+            chars[i] = to_letter.get(chars[i], chars[i])
+    for i in range(5, 11):
+        chars[i] = to_digit.get(chars[i], chars[i])
+    return "".join(chars)
+
+
 def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
     """Read an EU-format driving licence (fields 1, 2, 3, 4a, 4b, 4c, 5, 9) and check that
     the licence number encodes the printed surname, initials and birth date and carries a
@@ -1288,6 +1304,10 @@ def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
     issue = _dl_date(fields.get("4A", ""))
     expiry = _dl_date(fields.get("4B", ""))
     number = re.sub(r"[^A-Z0-9]", "", fields.get("5", "").split(" ")[0]) or None
+    if not number:   # label "5." misread (e.g. "=."): fall back to the licence-number pattern itself
+        m = re.search(r"(?<![A-Z0-9])([A-Z0-9]{5}[0-9OI]{6}[A-Z0-9]{2}9[0-9A-Z])(?![A-Z0-9])", up)
+        number = m.group(1) if m else None
+    number = _normalise_dl_number(number) if number else None
     categories = fields.get("9")
     if not expiry:   # OCR sometimes drops the "b"; the later of the two 4x dates is the expiry
         dates = sorted(d for d in (_dl_date(v) for k, v in fields.items() if k.startswith("4")) if d)

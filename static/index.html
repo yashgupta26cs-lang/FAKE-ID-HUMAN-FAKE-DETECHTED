@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VeriBorder AI — Document Forensics &amp; Biometric Screening</title>
-  <meta name="description" content="Verify real IDs and detect forgeries in under 2 seconds: OCR, ICAO 9303 MRZ checksum math, pixel-level tamper forensics and live facial matching with a zero-retention privacy mode.">
+  <title>VeriBorder AI — Document Forensics &amp; Biometric Verification</title>
+  <meta name="description" content="Spot forged, tampered and borrowed IDs in under 2 seconds: ICAO 9303 MRZ check-digit math, Error Level Analysis pixel forensics, EXIF checks and live face matching with a RAM-only privacy mode.">
   <meta name="theme-color" content="#05070B">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305070B'/%3E%3Cpath d='M8 16.5l5 5L24 10' fill='none' stroke='%233B82F6' stroke-width='3.5'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=15">
+  <link rel="stylesheet" href="/static/style.css?v=16">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
@@ -27,7 +27,6 @@
         <a class="nav-link" href="#how-it-works" data-view="how-it-works">How It Works</a>
         <a class="nav-link" href="#uses-refs" data-view="uses-refs">Uses &amp; References</a>
       </nav>
-      <a class="btn btn-primary btn-sm nav-cta" href="#scanner" data-view="scanner">Open Scanner <span class="arrow" aria-hidden="true">→</span></a>
     </div>
   </header>
 
@@ -36,22 +35,27 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy" data-enter>
-          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>DOCUMENT FORENSICS &amp; BIOMETRIC SCREENING</p>
-          <h1>Verify Real IDs &amp; Detect Forgeries in <span class="grad">Under 2 Seconds.</span></h1>
-          <p class="lede">Automated optical text validation, ICAO 9303 MRZ checksum math, pixel-level tamper forensics, and live facial matching—with zero-retention privacy mode.</p>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>DOCUMENT FORENSICS &amp; BIOMETRIC VERIFICATION</p>
+          <h1>Spot Forged, Tampered &amp; Borrowed IDs in <span class="grad">Under 2 Seconds.</span></h1>
+          <p class="lede">Upload a passport, driver's license, or student photo ID alongside a live selfie. VeriBorder AI inspects optical clarity, validates ICAO 9303 MRZ check-digits, runs Error Level Analysis pixel forensics, and verifies facial identity—with zero-retention RAM-only privacy.</p>
           <div class="cta-row">
-            <a class="btn btn-primary btn-lg" href="#scanner" data-view="scanner">Open Live Scanner <span class="arrow" aria-hidden="true">→</span></a>
-            <a class="btn btn-ghost btn-lg" href="#how-it-works" data-view="how-it-works">How It Works</a>
+            <a class="btn btn-primary btn-lg" href="#scanner" data-view="scanner">Start Live Scan <span class="arrow" aria-hidden="true">→</span></a>
+            <a class="textlink" href="#showcase" data-scroll="showcase">See How Detection Works <span class="arrow arrow-down" aria-hidden="true">↓</span></a>
           </div>
           <ul class="spec-strip">
-            <li><span class="spec-k">~1.5s</span> Screening</li>
-            <li><span class="spec-k">2</span> Passport &amp; General Photo IDs</li>
-            <li><span class="spec-k">RAM</span> Only Privacy Shield</li>
+            <li><span class="spec-k">~1.8s</span> Average Screening</li>
+            <li><span class="spec-k">4-Layer</span> Forensic Engine</li>
+            <li><span class="spec-k">Zero Storage</span> RAM-Only Privacy Shield</li>
           </ul>
         </div>
 
-        <!-- Optical document & security telemetry console (illustrative specimen, no portrait) -->
-        <a class="console spotlight-card" href="#scanner" data-view="scanner" data-enter aria-label="Specimen screening console. Open the Live Scanner">
+        <!-- Inspectable specimen console: illustrative document, geometric seal, no portrait -->
+        <div class="console spotlight-card" data-enter role="group" aria-label="Specimen document inspection console">
+          <div class="console-bar">
+            <span class="console-dot" aria-hidden="true"></span>
+            <span class="console-title">SPECIMEN INSPECTION</span>
+            <span class="console-fps num">TD3 · ICAO 9303</span>
+          </div>
           <div class="doc-card" id="doc-card">
             <div class="doc-sheen" aria-hidden="true"></div>
             <div class="doc-head">
@@ -68,11 +72,11 @@
                 </svg>
               </div>
               <dl class="doc-fields">
-                <div><dt>DOCUMENT</dt><dd>PASSPORT</dd></div>
+                <div><dt>DOC</dt><dd>Z4829104</dd></div>
                 <div><dt>TYPE</dt><dd>P</dd></div>
                 <div><dt>CODE</dt><dd>IND</dd></div>
-                <div><dt>NO</dt><dd>Z4829104</dd></div>
                 <div><dt>DATE OF BIRTH</dt><dd>14 MAY 1999</dd></div>
+                <div><dt>SEX</dt><dd>M</dd></div>
                 <div><dt>DATE OF EXPIRY</dt><dd>29 DEC 2031</dd></div>
               </dl>
             </div>
@@ -83,46 +87,194 @@
             <div class="laser" aria-hidden="true"></div>
           </div>
           <ol class="telemetry" id="telemetry">
-            <li><span class="t-k">01 · OPTICAL SHARPNESS &amp; GLARE</span><span class="t-v">PASSED</span></li>
-            <li><span class="t-k">02 · ICAO 9303 MRZ CHECKSUM</span><span class="t-v">VALID (MOD-10)</span></li>
-            <li><span class="t-k">03 · ELA PIXEL &amp; EXIF FORENSICS</span><span class="t-v">0.04% CLEAN</span></li>
-            <li><span class="t-k">04 · BIOMETRIC CONFIDENCE</span><span class="t-v t-badge">98.4% VERIFIED</span></li>
+            <li><span class="t-k">Sharpness</span><span class="t-v">PASSED</span></li>
+            <li><span class="t-k">MRZ Mod-10</span><span class="t-v">VALID</span></li>
+            <li><span class="t-k">ELA Pixels</span><span class="t-v">0.04% CLEAN</span></li>
+            <li><span class="t-k">Face Match</span><span class="t-v t-badge">98.4%</span></li>
           </ol>
-        </a>
+        </div>
       </div>
     </section>
 
+    <!-- ------------------------------ showcase 1: what it looks at ------------------------------ -->
+    <section class="section showcase" id="showcase">
+      <div class="container">
+        <div class="section-head" data-enter>
+          <p class="eyebrow eyebrow-plain">DETECTION</p>
+          <h2>What VeriBorder Looks At</h2>
+          <p class="lede">Four independent checks run on every scan. Each one catches a different way an ID gets faked.</p>
+        </div>
+        <div class="show-grid">
+          <!-- 01 ELA -->
+          <article class="show-card spotlight-card" data-enter data-anim="ela">
+            <div class="viz viz-ela" aria-hidden="true">
+              <div class="ela-doc">
+                <div class="ela-photo"><span>PHOTO</span></div>
+                <div class="ela-lines">
+                  <i style="width:72%"></i><i style="width:54%"></i>
+                  <div class="ela-dob">DOB 14.09.1999</div>
+                  <i style="width:63%"></i><i style="width:40%"></i>
+                </div>
+                <div class="ela-mrz"><i></i><i></i></div>
+              </div>
+              <div class="ela-map">
+                <div class="ela-photo ela-hot"><span>PASTED</span></div>
+                <div class="ela-lines">
+                  <i style="width:72%"></i><i style="width:54%"></i>
+                  <div class="ela-dob ela-warm">DOB 14.09.1999</div>
+                  <i style="width:63%"></i><i style="width:40%"></i>
+                </div>
+                <div class="ela-mrz"><i></i><i></i></div>
+              </div>
+              <div class="ela-divider"><span>ELA</span></div>
+            </div>
+            <div class="show-copy">
+              <span class="tile-num">01 · Pixel forensics</span>
+              <h3>Swapped Portraits &amp; Edited Fields</h3>
+              <p>The image is saved again at a known JPEG quality and compared with the original, block by block. Areas pasted in from another photo compress differently and glow, like a replaced portrait or a retyped birth date.</p>
+              <p class="show-foot mono">JPEG re-compression diff · native 8×8 grid</p>
+            </div>
+          </article>
+
+          <!-- 02 MRZ -->
+          <article class="show-card spotlight-card" data-enter data-anim="mrz">
+            <div class="viz viz-mrz" aria-hidden="true">
+              <div class="mrz-head mono"><span>DATE OF BIRTH FIELD</span><span id="mrz-case">GENUINE</span></div>
+              <div class="mrz-row mono" id="mrz-digits"></div>
+              <div class="mrz-row mrz-weights mono" id="mrz-weights"></div>
+              <div class="mrz-row mrz-products mono" id="mrz-products"></div>
+              <div class="mrz-sum mono" id="mrz-sum">Σ = 0</div>
+              <div class="mrz-out mono" id="mrz-out"></div>
+            </div>
+            <div class="show-copy">
+              <span class="tile-num">02 · Check-digit math</span>
+              <h3>MRZ Checksum, Digit by Digit</h3>
+              <p>Each MRZ field ends in a check digit: multiply the digits by 7, 3, 1 in turn, add them up and keep the last digit. Change one digit of the birth date and the sum stops matching the printed check digit.</p>
+              <p class="show-foot mono">ICAO 9303 · weights 7-3-1 · modulo 10</p>
+            </div>
+          </article>
+
+          <!-- 03 EXIF + sharpness -->
+          <article class="show-card spotlight-card" data-enter data-anim="quality">
+            <div class="viz viz-quality" aria-hidden="true">
+              <div class="gauge">
+                <div class="gauge-row"><span class="mono">Laplacian variance <em class="gauge-min">min 60</em></span><span class="mono gauge-val" data-to="412">0</span></div>
+                <div class="gauge-track"><div class="gauge-fill" style="--w:82%"></div><div class="gauge-mark" style="left:12%"></div></div>
+                <div class="gauge-row"><span class="mono">Glare (blown pixels)</span><span class="mono gauge-val" data-to="0.6" data-dec="1" data-suffix="%">0</span></div>
+                <div class="gauge-track"><div class="gauge-fill" style="--w:6%"></div></div>
+              </div>
+              <div class="exif">
+                <div class="exif-line"><span class="mono">EXIF Make</span><span class="mono">Canon EOS 250D</span><b class="ok">CAMERA</b></div>
+                <div class="exif-line"><span class="mono">EXIF Software</span><span class="mono">Adobe Photoshop 25.3</span><b class="bad">EDITED</b></div>
+                <div class="exif-line"><span class="mono">Sharpness 38 &lt; 60</span><span class="mono">blurry capture</span><b class="warn">CHECK AGAIN</b></div>
+              </div>
+            </div>
+            <div class="show-copy">
+              <span class="tile-num">03 · Quality gate &amp; metadata</span>
+              <h3>EXIF &amp; Sharpness Pre-Check</h3>
+              <p>A blurry or glare-washed photo cannot be judged fairly, so it gets “Check Again” instead of a wrong verdict. File metadata is read for editing software such as Photoshop or GIMP.</p>
+              <p class="show-foot mono">Laplacian variance · glare ratio · EXIF Software tag</p>
+            </div>
+          </article>
+
+          <!-- 04 biometrics -->
+          <article class="show-card spotlight-card" data-enter data-anim="bio">
+            <div class="viz viz-bio" aria-hidden="true">
+              <div class="bio-frames">
+                <div class="bio-frame"><span class="bio-tag mono">ID PORTRAIT</span><div class="emb" data-seed="3"></div><span class="bio-cap mono">128-D embedding</span></div>
+                <div class="bio-link mono">cos</div>
+                <div class="bio-frame"><span class="bio-tag mono">LIVE FRAME</span><div class="emb" data-seed="3" data-jitter="1"></div><span class="bio-cap mono">128-D embedding</span></div>
+              </div>
+              <div class="bio-match">
+                <div class="gauge-row"><span class="mono">Face similarity</span><span class="mono bio-val" data-to="94.2" data-dec="1" data-suffix="%">0.0%</span></div>
+                <div class="gauge-track"><div class="gauge-fill is-real" style="--w:94.2%"></div></div>
+                <p class="bio-live mono"><span class="pulse-dot" aria-hidden="true"></span>2-Frame Motion Liveness: PASSED</p>
+              </div>
+            </div>
+            <div class="show-copy">
+              <span class="tile-num">04 · Biometrics</span>
+              <h3>1:1 Face Match &amp; Motion Liveness</h3>
+              <p>The ID portrait and the live face are each turned into a 128-number face signature and compared. Two webcam frames must show natural movement, which a printed photo held up to the camera does not.</p>
+              <p class="show-foot mono">YuNet detector · SFace embeddings · cosine similarity</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ------------------------------ showcase 2: confidence scale ------------------------------ -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head" data-enter>
+          <p class="eyebrow eyebrow-plain">SCORING</p>
+          <h2>How Verdict Confidence Is Scored</h2>
+          <p class="lede">Every finding subtracts points from 100. Any critical finding, like a failed checksum or a watchlist hit, is a forgery alert whatever the score.</p>
+        </div>
+        <div class="scale" data-enter data-anim="scale">
+          <div class="scale-bar" aria-hidden="true">
+            <span class="sb sb-mismatch" style="--w:50%"></span>
+            <span class="sb sb-uncertain" style="--w:25%"></span>
+            <span class="sb sb-confident" style="--w:15%"></span>
+            <span class="sb sb-certain" style="--w:10%"></span>
+          </div>
+          <div class="scale-ticks mono" aria-hidden="true"><span style="left:0">0</span><span style="left:50%">50</span><span style="left:75%">75</span><span style="left:90%">90</span><span style="left:100%">100</span></div>
+          <div class="scale-tiers">
+            <div class="tier t-certain"><span class="tier-range num">90–100</span><span class="tier-name">Certain Match</span><p>Every layer passed: sharp image, valid check digits, clean pixels and a strong face match.</p></div>
+            <div class="tier t-confident"><span class="tier-range num">75–89</span><span class="tier-name">Confident Match</span><p>Passed with minor notes, such as a document close to expiry or a softer selfie.</p></div>
+            <div class="tier t-uncertain"><span class="tier-range num">50–74</span><span class="tier-name">Uncertain / Check Again</span><p>Image quality or a borderline face score prevents a safe call. Retake the photo.</p></div>
+            <div class="tier t-mismatch"><span class="tier-range num">&lt;50</span><span class="tier-name">Forgery / Mismatch Alert</span><p>A checksum failed, pixels were edited, the face does not match or the number is watchlisted.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ------------------------------ showcase 3: scenarios + scope + FAQ ------------------------------ -->
     <section class="section">
       <div class="container">
         <div class="section-head" data-enter>
-          <p class="eyebrow eyebrow-plain">EXPLORE PLATFORM</p>
-          <h2>Everything behind the verdict</h2>
+          <p class="eyebrow eyebrow-plain">SCOPE</p>
+          <h2>Real-World Scenarios &amp; Honest Scope</h2>
         </div>
-        <div class="grid-4">
-          <a class="tile spotlight-card" href="#scanner" data-view="scanner" data-enter>
-            <span class="tile-num">01 / Look at AI</span>
-            <h3>Live Scanner</h3>
-            <p>Screen a passport or photo ID with a webcam or selfie and see the evidence behind the verdict.</p>
-            <span class="tile-go">Open scanner <span class="arrow" aria-hidden="true">→</span></span>
-          </a>
-          <a class="tile spotlight-card" href="#where-used" data-view="where-used" data-enter>
-            <span class="tile-num">02 / Where It's Used</span>
-            <h3>Real deployments</h3>
-            <p>Airport e-Gates, bank Video-KYC onboarding and ICAO travel document checkpoints.</p>
-            <span class="tile-go">See deployments <span class="arrow" aria-hidden="true">→</span></span>
-          </a>
-          <a class="tile spotlight-card" href="#how-it-works" data-view="how-it-works" data-enter>
-            <span class="tile-num">03 / How It Works</span>
-            <h3>Six-stage pipeline</h3>
-            <p>From capture to audit PDF, and what each confidence score means.</p>
-            <span class="tile-go">View pipeline <span class="arrow" aria-hidden="true">→</span></span>
-          </a>
-          <a class="tile spotlight-card" href="#uses-refs" data-view="uses-refs" data-enter>
-            <span class="tile-num">04 / Uses &amp; References</span>
-            <h3>Impact &amp; standards</h3>
-            <p>Operational impact and the official standards and engines the system is built on.</p>
-            <span class="tile-go">Read references <span class="arrow" aria-hidden="true">→</span></span>
-          </a>
+        <div class="scope-grid">
+          <div class="panel scope-panel" data-enter>
+            <h3 class="sec-title">Where this kind of check is needed</h3>
+            <ul class="scenario-list">
+              <li><span class="mono">01</span><div><strong>Campus &amp; Restricted Access Gates</strong><p>Match a student or visitor ID to the person at the gate.</p></div></li>
+              <li><span class="mono">02</span><div><strong>Airport &amp; Border Checkpoints (e-Gates)</strong><p>Passport MRZ validation and face match before the gate opens.</p></div></li>
+              <li><span class="mono">03</span><div><strong>FinTech &amp; Banking KYC Onboarding</strong><p>Catch edited IDs and borrowed faces in remote account opening.</p></div></li>
+              <li><span class="mono">04</span><div><strong>Hotel &amp; Vehicle Rental Verification</strong><p>Confirm the guest or driver is the person on the licence.</p></div></li>
+              <li><span class="mono">05</span><div><strong>Exam Proctoring</strong><p>Stop a stand-in candidate from sitting an online or hall exam.</p></div></li>
+            </ul>
+          </div>
+          <div class="panel scope-panel scope-honest" data-enter>
+            <h3 class="sec-title">What it does and does not do</h3>
+            <ul class="honest-list">
+              <li><b class="mono">A</b><p><strong>Standalone.</strong> It inspects the image itself. It does not query restricted government databases such as passport or Aadhaar records.</p></li>
+              <li><b class="mono">B</b><p><strong>Two document modes.</strong> ICAO passports with full MRZ math, and General Photo IDs such as driving licences, college IDs and PAN cards.</p></li>
+              <li><b class="mono">C</b><p><strong>Privacy Shield.</strong> Images stay in RAM only. Nothing is written to disk and no name, number or face data goes into the database.</p></li>
+              <li><b class="mono">D</b><p><strong>Originals work best.</strong> Screenshots and photos forwarded through chat apps lose EXIF data and add compression, which weakens the forensics.</p></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="faq" data-enter>
+          <h3 class="sec-title">Frequently asked</h3>
+          <details class="faq-item">
+            <summary>Can it tell if someone swapped the photo or edited the date of birth?</summary>
+            <p>Yes, in two ways. A pasted portrait or retyped date compresses differently from the rest of the image, which Error Level Analysis outlines. On passports, an edited birth date also breaks the MRZ check digit, so the 7-3-1 sum no longer matches.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What if the photo is blurry, or the person wears glasses?</summary>
+            <p>Blurry, dark or glare-washed photos are stopped by the quality gate and marked “Check Again” rather than judged. Ordinary glasses are fine for the face match. Sunglasses or a covered face lower the similarity and lead to a retake.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does it store my ID or selfie?</summary>
+            <p>Not with Privacy Shield on, which is the default. Both images are processed in memory, the ID number is masked like XXXX-XXXX-4821 and the audit log keeps only an anonymous verdict count.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which file formats are supported?</summary>
+            <p>JPG, PNG, WEBP, BMP and TIFF images up to 12 MB. Phone photos work. Original camera JPEGs give the strongest pixel and metadata forensics.</p>
+          </details>
         </div>
       </div>
     </section>
@@ -138,6 +290,7 @@
       </div>
     </section>
 
+    <div class="workspace-band light">
     <main class="container scanner">
       <section id="workspace" aria-label="Verification workspace">
         <div class="toolbar panel" data-enter>
@@ -154,11 +307,12 @@
               <span class="tip" tabindex="0" aria-label="About Privacy Shield">?
                 <span class="tip-body" role="tooltip" id="privacy-tip">RAM-only processing: images are never written to disk, no name, number or face data is saved to SQLite, and ID numbers are masked like XXXX-XXXX-4821.</span>
               </span>
+              <span class="ram-badge" id="ram-badge">RAM-only</span>
             </div>
             <div class="tools">
               <label class="sr-only" for="sample-select">Load Test Sample</label>
               <select id="sample-select" disabled>
-                <option value="">Load Test Sample (12)</option>
+                <option value="">Load Test Sample (15)</option>
               </select>
               <button type="button" class="btn btn-secondary btn-sm" data-open="watchlist-dialog">Watchlist</button>
               <button type="button" class="btn btn-secondary btn-sm" data-open="history-dialog">Audit History</button>
@@ -235,16 +389,16 @@
           </div>
 
           <ol class="tips" aria-label="Capture tips">
-            <li><span>1</span>All 4 ID corners visible</li>
-            <li><span>2</span>Even lighting, no flash glare</li>
-            <li><span>3</span>Front-facing clear face</li>
+            <li><span>1</span>All 4 ID corners inside frame</li>
+            <li><span>2</span>Even light, avoid flash glare</li>
+            <li><span>3</span>Front-facing clear portrait</li>
           </ol>
 
           <div class="verify-row">
             <button type="button" class="btn btn-primary btn-lg btn-block" id="verify-btn" disabled>Verify Identity <span class="arrow" aria-hidden="true">→</span></button>
-            <div class="progress" id="scan-progress" role="progressbar" aria-label="Screening document and biometric data" hidden>
+            <div class="progress" id="scan-progress" role="progressbar" aria-label="Running 4-layer forensic and biometric inspection" hidden>
               <div class="progress-track"><div class="progress-bar"></div></div>
-              <p class="progress-text">Screening document and biometric data...</p>
+              <p class="progress-text">Running 4-layer forensic &amp; biometric inspection...</p>
             </div>
             <p class="hint" id="verify-hint" aria-live="polite">Add a document and a face photo to continue.</p>
             <p class="form-error" id="verify-error" role="alert" hidden></p>
@@ -295,6 +449,7 @@
       </section>
       <p class="fine-print">Test samples are fictional SPECIMEN documents (issuing state “Utopia”, code UTO) with synthetic faces. With Privacy Shield off, uploads are kept on this server only temporarily to show the result.</p>
     </main>
+    </div>
   </div>
 
   <!-- ============================ WHERE IT'S USED ============================ -->
@@ -303,34 +458,34 @@
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">WHERE IT'S USED</p>
         <h1>The same checks run at real checkpoints</h1>
-        <p class="lede">Document reading, check-digit validation, tamper checks and face matching power three kinds of operational system today.</p>
+        <p class="lede">Document reading, check-digit validation, tamper checks and face matching already decide who passes at airports, banks and border terminals.</p>
       </div>
     </section>
     <main class="container section-tight">
       <div class="grid-3">
         <article class="card spotlight-card" data-enter>
           <span class="tile-num">01 / Aviation</span>
-          <h2>Aviation &amp; Automated Border Control (e-Gates)</h2>
-          <p>India's <strong>Fast Track Immigration – Trusted Traveller Programme (FTI-TTP)</strong> runs automated biometric e-Gates at <strong>Bengaluru (BLR), Delhi (DEL) and Mumbai (BOM)</strong>. The gate reads the passport, validates it and matches the live face against pre-enrolled biometrics.</p>
+          <h2>Automated Border Control (e-Gates)</h2>
+          <p>India's <strong>Fast Track Immigration – Trusted Traveller Programme (FTI-TTP)</strong> runs biometric e-Gates at <strong>Bengaluru (BLR), Delhi (DEL) and Mumbai (BOM)</strong>. The gate reads the passport, validates it and matches the live face against the enrolled traveller.</p>
           <ul class="metrics">
-            <li><span class="num">3</span> airports named</li>
+            <li><span class="num">BLR · DEL · BOM</span></li>
             <li><span class="num">MRZ</span> + face match</li>
           </ul>
-          <p class="cite">Ref: Ministry of Home Affairs, Govt. of India</p>
+          <p class="cite">Ref: Ministry of Home Affairs (MHA), Govt. of India</p>
         </article>
         <article class="card spotlight-card" data-enter>
           <span class="tile-num">02 / FinTech</span>
-          <h2>Banking &amp; FinTech Onboarding (V-CIP)</h2>
-          <p>The <strong>Video-based Customer Identification Process</strong> lets a bank onboard a customer remotely: a government photo ID is shown on a live video call, liveness is checked and the ID photo is matched to the live face to stop synthetic identity fraud.</p>
+          <h2>Video-KYC Onboarding (V-CIP)</h2>
+          <p>The <strong>Video-based Customer Identification Process</strong> lets a bank onboard a customer remotely: an officially valid photo ID is shown on a live video call, liveness is checked and the ID photo is matched to the live face.</p>
           <ul class="metrics">
             <li><span class="num">Live</span> video KYC</li>
-            <li><span class="num">ID</span> ↔ face match</li>
+            <li><span class="num">ID ↔ face</span> match</li>
           </ul>
           <p class="cite">Ref: RBI Master Direction on KYC</p>
         </article>
         <article class="card spotlight-card" data-enter>
           <span class="tile-num">03 / Standards</span>
-          <h2>International Travel Document Standards</h2>
+          <h2>Machine Readable Travel Documents</h2>
           <p>Every ICAO-compliant passport, visa and ID card carries a <strong>Machine-Readable Zone</strong>. Border terminals worldwide recompute its check digits (7-3-1 weighting, modulo 10) to confirm the printed data was not altered.</p>
           <ul class="metrics">
             <li><span class="num">5</span> check digits (TD3)</li>
@@ -338,6 +493,15 @@
           </ul>
           <p class="cite">Ref: ICAO Doc 9303, International Civil Aviation Organization</p>
         </article>
+      </div>
+
+      <div class="panel strip-panel" data-enter>
+        <h2 class="sec-title">Everyday checkpoints</h2>
+        <div class="strip-3">
+          <div class="strip-item"><span class="tile-num">Campus</span><h3>Campus &amp; Hostel Gate Access</h3><p>Guards compare a college ID with the student at the gate. A borrowed card with someone else's photo fails the face match.</p></div>
+          <div class="strip-item"><span class="tile-num">Hospitality</span><h3>Hotel Check-In &amp; Car Rentals</h3><p>Front desks photograph a licence or passport. Edited dates and expired documents are flagged before keys are handed over.</p></div>
+          <div class="strip-item"><span class="tile-num">Remote</span><h3>Remote Hiring &amp; Online Exam Proctoring</h3><p>A webcam capture with motion liveness is matched to the submitted ID, so a stand-in or a printed photo is caught.</p></div>
+        </div>
       </div>
     </main>
   </div>
@@ -348,12 +512,12 @@
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">HOW IT WORKS</p>
         <h1>Six stages, one auditable verdict</h1>
-        <p class="lede">Every scan runs the same pipeline, from the photo to a verdict with reasons, in about 1.5 seconds.</p>
+        <p class="lede">Every scan runs the same pipeline, from the photo to a verdict with plain-English reasons, in under 2 seconds on a normal laptop.</p>
       </div>
     </section>
     <main class="container section-tight">
       <div class="panel pipeline-panel" data-enter>
-        <svg class="pipeline" viewBox="0 0 1200 120" role="img" aria-label="Pipeline: Capture, Quality and Deskew, OCR and MRZ Math, ELA and EXIF Forensics, Biometric Liveness, Verdict and Audit PDF">
+        <svg class="pipeline" viewBox="0 0 1200 120" role="img" aria-label="Pipeline: 1 Capture and Resize, 2 Quality and Deskew, 3 OCR and MRZ Math, 4 ELA and EXIF Forensics, 5 Face Match and Liveness, 6 Verdict and PDF">
           <g class="pl-edges">
             <line x1="176" y1="60" x2="208" y2="60"/><line x1="380" y1="60" x2="412" y2="60"/><line x1="584" y1="60" x2="616" y2="60"/>
             <line x1="788" y1="60" x2="820" y2="60"/><line x1="992" y1="60" x2="1024" y2="60"/>
@@ -362,32 +526,34 @@
             <rect x="176" y="58" width="12" height="4" style="--d:0s"/><rect x="380" y="58" width="12" height="4" style="--d:.3s"/><rect x="584" y="58" width="12" height="4" style="--d:.6s"/>
             <rect x="788" y="58" width="12" height="4" style="--d:.9s"/><rect x="992" y="58" width="12" height="4" style="--d:1.2s"/>
           </g>
-          <g class="pl-node"><rect x="4" y="16" width="172" height="88"/><text class="pl-num" x="20" y="44">01</text><text class="pl-txt" x="20" y="72">Capture</text></g>
-          <g class="pl-node"><rect x="208" y="16" width="172" height="88"/><text class="pl-num" x="224" y="44">02</text><text class="pl-txt" x="224" y="72">Quality &amp;</text><text class="pl-txt" x="224" y="92">Deskew</text></g>
-          <g class="pl-node"><rect x="412" y="16" width="172" height="88"/><text class="pl-num" x="428" y="44">03</text><text class="pl-txt" x="428" y="72">OCR &amp;</text><text class="pl-txt" x="428" y="92">MRZ Math</text></g>
-          <g class="pl-node"><rect x="616" y="16" width="172" height="88"/><text class="pl-num" x="632" y="44">04</text><text class="pl-txt" x="632" y="72">ELA &amp; EXIF</text><text class="pl-txt" x="632" y="92">Forensics</text></g>
-          <g class="pl-node"><rect x="820" y="16" width="172" height="88"/><text class="pl-num" x="836" y="44">05</text><text class="pl-txt" x="836" y="72">Biometric</text><text class="pl-txt" x="836" y="92">Liveness</text></g>
-          <g class="pl-node pl-final"><rect x="1024" y="16" width="172" height="88"/><text class="pl-num" x="1040" y="44">06</text><text class="pl-txt" x="1040" y="72">Verdict &amp;</text><text class="pl-txt" x="1040" y="92">Audit PDF</text></g>
+          <g class="pl-node" style="--n:0"><rect x="4" y="16" width="172" height="88"/><text class="pl-num" x="20" y="44">01</text><text class="pl-txt" x="20" y="72">Capture &amp;</text><text class="pl-txt" x="20" y="92">Resize</text></g>
+          <g class="pl-node" style="--n:1"><rect x="208" y="16" width="172" height="88"/><text class="pl-num" x="224" y="44">02</text><text class="pl-txt" x="224" y="72">Quality &amp;</text><text class="pl-txt" x="224" y="92">Deskew</text></g>
+          <g class="pl-node" style="--n:2"><rect x="412" y="16" width="172" height="88"/><text class="pl-num" x="428" y="44">03</text><text class="pl-txt" x="428" y="72">OCR &amp;</text><text class="pl-txt" x="428" y="92">MRZ Math</text></g>
+          <g class="pl-node" style="--n:3"><rect x="616" y="16" width="172" height="88"/><text class="pl-num" x="632" y="44">04</text><text class="pl-txt" x="632" y="72">ELA &amp; EXIF</text><text class="pl-txt" x="632" y="92">Forensics</text></g>
+          <g class="pl-node" style="--n:4"><rect x="820" y="16" width="172" height="88"/><text class="pl-num" x="836" y="44">05</text><text class="pl-txt" x="836" y="72">Face Match &amp;</text><text class="pl-txt" x="836" y="92">Liveness</text></g>
+          <g class="pl-node pl-final" style="--n:5"><rect x="1024" y="16" width="172" height="88"/><text class="pl-num" x="1040" y="44">06</text><text class="pl-txt" x="1040" y="72">Verdict &amp;</text><text class="pl-txt" x="1040" y="92">PDF</text></g>
         </svg>
       </div>
 
       <div class="grid-3">
-        <article class="card spotlight-card" data-enter><span class="tile-num">01 · Capture</span><h3>Sharpness &amp; glare filter</h3><p>Both images are read in memory and shrunk to 1000 px. Laplacian variance measures sharpness and a brightness check catches glare or darkness, so a bad photo gets “Retake” instead of a wrong verdict.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">02 · Quality &amp; Deskew</span><h3>Perspective correction</h3><p>OpenCV finds the four corners of a card photographed at an angle and warps it into a flat, straight rectangle before any text is read.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">03 · OCR &amp; MRZ Math</span><h3>Tesseract + check digits</h3><p>One Tesseract pass (--oem 1 --psm 6) reads the text. Passport MRZ lines are recomputed with the ICAO 7-3-1 modulo-10 check digits, so an altered date or number no longer adds up.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">04 · Forensics</span><h3>ELA &amp; EXIF inspection</h3><p>The image is re-compressed and compared block by block on its original JPEG grid. Pasted-in areas compress differently and light up. Metadata is checked for editing software.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">05 · Biometrics</span><h3>Face match + liveness</h3><p>The ID portrait and live face become 128-D embeddings compared by cosine similarity. Two webcam frames must show natural motion, which a printed photo or screen does not.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">06 · Verdict</span><h3>Watchlist + audit PDF</h3><p>The ID number is checked against the SQLite watchlist and the face against earlier identities. The verdict lists plain reasons; a PDF audit report is made only on request.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">01 · Capture &amp; Resize</span><h3>Decode once, in memory</h3><p>Each image is decoded once and scaled to 1000 px for reading and face work. Forensics keep the original JPEG pixels, because resizing would erase the traces of an edit.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">02 · Quality &amp; Deskew</span><h3>Sharpness gate + perspective fix</h3><p>Laplacian variance measures sharpness and a brightness check catches glare. OpenCV then finds the four card corners and warps a tilted photo flat before any text is read.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">03 · OCR &amp; MRZ Math</span><h3>Tesseract + check digits</h3><p>A single Tesseract pass reads the text. MRZ fields are recomputed with ICAO 7-3-1 modulo-10 check digits. Licence numbers are checked against the printed name and birth date.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">04 · ELA &amp; EXIF Forensics</span><h3>Pixel and metadata traces</h3><p>The image is re-compressed and compared on its native 8×8 JPEG grid. Pasted-in areas compress differently and light up. EXIF is read for editing software.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">05 · Face Match &amp; Liveness</span><h3>Embeddings + motion</h3><p>YuNet finds the faces and SFace turns each into a 128-D signature compared by cosine similarity. Two webcam frames must show natural motion.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">06 · Verdict &amp; PDF</span><h3>Watchlist, duplicates, report</h3><p>The ID number is checked against the watchlist and the face against earlier identities. The verdict lists its reasons, and a PDF audit report is made only when you ask for it.</p></article>
       </div>
 
-      <div class="panel legend-panel" data-enter>
-        <h2 class="sec-title">Confidence Score Legend</h2>
-        <div class="legend">
-          <div class="tier t-certain"><span class="tier-range num">90–100</span><span class="tier-name">Certain Match</span></div>
-          <div class="tier t-confident"><span class="tier-range num">75–89</span><span class="tier-name">Confident Match</span></div>
-          <div class="tier t-uncertain"><span class="tier-range num">50–74</span><span class="tier-name">Uncertain / Retake</span></div>
-          <div class="tier t-mismatch"><span class="tier-range num">&lt;50</span><span class="tier-name">Mismatch / Forgery Alert</span></div>
-        </div>
+      <div class="panel stack-panel" data-enter>
+        <h2 class="sec-title">Technical Architecture Specs</h2>
+        <dl class="stack">
+          <div><dt>Backend</dt><dd>Python + FastAPI</dd></div>
+          <div><dt>Vision</dt><dd>OpenCV (YuNet + SFace)</dd></div>
+          <div><dt>OCR</dt><dd>Tesseract OCR (LSTM)</dd></div>
+          <div><dt>Storage</dt><dd>SQLite (WAL)</dd></div>
+          <div><dt>Reports</dt><dd>fpdf2 PDF</dd></div>
+          <div><dt>Hosting</dt><dd>Docker on Render</dd></div>
+        </dl>
       </div>
     </main>
   </div>
@@ -398,28 +564,28 @@
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">USES &amp; REFERENCES</p>
         <h1>Operational impact and official references</h1>
-        <p class="lede">What changes at a checkpoint, and the standards and engines the system is built on.</p>
+        <p class="lede">What changes at a checkpoint, and the standards and engines VeriBorder is built on.</p>
       </div>
     </section>
     <main class="container section-tight">
       <div class="grid-2">
-        <article class="card spotlight-card" data-enter><span class="tile-num">01</span><h3>Sub-2s Throughput</h3><p>Manual visual inspection takes minutes. VeriBorder screens a document and its holder in about 1.5 seconds, keeping queues moving.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">02</span><h3>Invisible Tamper Detection</h3><p>Altered birth dates, spliced portraits and editing-software traces that the eye cannot see are exposed by check-digit math and pixel forensics.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">03</span><h3>Anti-Spoof Biometrics</h3><p>Face matching with 2-frame motion liveness and duplicate-identity detection stops borrowed faces, printed photos and one person holding two identities.</p></article>
-        <article class="card spotlight-card" data-enter><span class="tile-num">04</span><h3>Privacy-First Auditability</h3><p>Privacy Shield screens in RAM only and masks ID numbers, while on-demand PDF reports keep a formal record for flagged cases.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">01</span><h3>Sub-2s Verification Latency</h3><p>Manual inspection of a document takes minutes. On the 15 test specimens VeriBorder averages under a second per scan on a laptop, so queues keep moving.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">02</span><h3>Catches Invisible Pixel Edits</h3><p>Altered birth dates, spliced portraits and editing-software traces that the eye cannot see are exposed by check-digit math, Error Level Analysis and EXIF inspection.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">03</span><h3>Prevents False Rejections via Quality Gate</h3><p>A blurry or glare-washed photo is sent back with “Check Again” instead of being called fake, so genuine travellers are not turned away because of a bad camera.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">04</span><h3>Zero-Retention Privacy Compliance</h3><p>Privacy Shield screens in RAM only and masks ID numbers. Only an anonymous verdict count is logged, and PDF reports are generated on request.</p></article>
       </div>
 
       <div class="panel ledger-panel" data-enter>
-        <h2 class="sec-title">Official References Ledger</h2>
+        <h2 class="sec-title">Official References</h2>
         <div class="table-wrap">
           <table class="ledger">
-            <thead><tr><th scope="col">#</th><th scope="col">Reference</th><th scope="col">Title</th><th scope="col">Issuer</th><th scope="col">Used for</th></tr></thead>
+            <thead><tr><th scope="col">#</th><th scope="col">Reference</th><th scope="col">Issuer</th><th scope="col">How it informs VeriBorder</th></tr></thead>
             <tbody>
-              <tr><td class="num">R1</td><td><strong>ICAO Doc 9303</strong></td><td>Machine Readable Travel Documents</td><td>International Civil Aviation Organization</td><td>MRZ layout and check digits</td></tr>
-              <tr><td class="num">R2</td><td><strong>MHA FTI-TTP</strong></td><td>Fast Track Immigration – Trusted Traveller Programme</td><td>Ministry of Home Affairs, Govt. of India</td><td>e-Gate deployment model</td></tr>
-              <tr><td class="num">R3</td><td><strong>RBI Master Direction on KYC</strong></td><td>KYC Direction, Video-based Customer Identification Process</td><td>Reserve Bank of India</td><td>Video-KYC liveness and face match</td></tr>
-              <tr><td class="num">R4</td><td><strong>OpenCV</strong></td><td>Open Source Computer Vision Library (YuNet, SFace)</td><td>OpenCV.org</td><td>Sharpness, deskew, face detection and embeddings</td></tr>
-              <tr><td class="num">R5</td><td><strong>Tesseract OCR</strong></td><td>Tesseract Open Source OCR Engine (LSTM)</td><td>Tesseract project</td><td>Printed field and MRZ text extraction</td></tr>
+              <tr><td class="num">R1</td><td><strong>ICAO Doc 9303</strong><br><span class="ledger-sub">Machine Readable Travel Documents</span></td><td>International Civil Aviation Organization</td><td>MRZ line layout and the 7-3-1 modulo-10 check digits recomputed for every passport field.</td></tr>
+              <tr><td class="num">R2</td><td><strong>MHA FTI-TTP</strong><br><span class="ledger-sub">Fast Track Immigration – Trusted Traveller Programme</span></td><td>Ministry of Home Affairs, Govt. of India</td><td>The e-Gate model: read the passport, validate it, then match the live face.</td></tr>
+              <tr><td class="num">R3</td><td><strong>RBI KYC Master Direction (V-CIP)</strong><br><span class="ledger-sub">Video-based Customer Identification Process</span></td><td>Reserve Bank of India</td><td>Liveness on a live capture and ID-photo-to-face matching for remote onboarding.</td></tr>
+              <tr><td class="num">R4</td><td><strong>OpenCV</strong><br><span class="ledger-sub">YuNet face detector, SFace recogniser</span></td><td>OpenCV.org</td><td>Sharpness and glare measures, corner detection and deskew, face detection and 128-D embeddings.</td></tr>
+              <tr><td class="num">R5</td><td><strong>Tesseract OCR</strong><br><span class="ledger-sub">LSTM text recognition engine</span></td><td>Tesseract project</td><td>Reads MRZ lines and printed card fields in a single pass.</td></tr>
             </tbody>
           </table>
         </div>
@@ -435,7 +601,7 @@
   </footer>
 
   <!-- ================================= MODALS ================================= -->
-  <dialog class="modal" id="watchlist-dialog" aria-labelledby="watchlist-title">
+  <dialog class="modal light" id="watchlist-dialog" aria-labelledby="watchlist-title">
     <div class="modal-head">
       <h2 id="watchlist-title">Watchlist</h2>
       <button type="button" class="iconbtn" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -454,7 +620,7 @@
     </div>
   </dialog>
 
-  <dialog class="modal" id="history-dialog" aria-labelledby="history-title">
+  <dialog class="modal light" id="history-dialog" aria-labelledby="history-title">
     <div class="modal-head">
       <h2 id="history-title">Audit History</h2>
       <button type="button" class="iconbtn" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -468,6 +634,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=15" defer></script>
+  <script src="/static/app.js?v=16" defer></script>
 </body>
 </html>

@@ -94,9 +94,9 @@
   // The tier follows the server verdict: CLEAR needs score >= 75 and no critical finding.
   function verdictTier(data, kind) {
     const score = Number(data.trust_score);
-    if (data.quality_gate) return { cls: "review", name: "Uncertain / Retake" };
-    if (kind === "fake") return { cls: "fake", name: "Mismatch / Forgery Alert" };
-    if (kind === "review") return { cls: "review", name: "Uncertain / Retake" };
+    if (data.quality_gate) return { cls: "review", name: "Uncertain — Retake" };
+    if (kind === "fake") return { cls: "fake", name: "Forgery Alert" };
+    if (kind === "review") return { cls: "review", name: "Uncertain — Retake" };
     if (Number.isFinite(score) && score >= 90) return { cls: "real", name: "Certain Match" };
     return { cls: "confident", name: "Confident Match" };
   }
@@ -105,7 +105,7 @@
   function faceTier(bio) {
     const sim = pct(bio.similarity);
     if (bio.status === "MATCH") return sim >= 90 ? { cls: "real", name: "Certain Match" } : { cls: "confident", name: "Confident Match" };
-    if (bio.status === "INCONCLUSIVE") return { cls: "review", name: "Uncertain / Retake" };
+    if (bio.status === "INCONCLUSIVE") return { cls: "review", name: "Uncertain — Retake" };
     if (bio.status === "MISMATCH") return { cls: "fake", name: "Mismatch" };
     return { cls: "review", name: "Not compared" };
   }
@@ -488,7 +488,7 @@
     sampleSelect.querySelectorAll("optgroup").forEach((g) => g.remove());
     const groups = [
       ["genuine", "Genuine Documents"],
-      ["threat", "Threat & Forgery Cases"],
+      ["threat", "Forged / Tampered"],
     ];
     for (const [key, title] of groups) {
       const members = cases.filter((c) => (c.group || (c.expected === "REAL" ? "genuine" : "threat")) === key);
@@ -553,7 +553,8 @@
       stopCamera();
       setMode("upload", true);
       setFace(selfieBlob, "sample", c.selfie);
-      sampleStatus.textContent = `Loaded “${c.label}”. Press Verify Identity.`;
+      setDocMode(c.doc_mode || "passport");
+      sampleStatus.textContent = `Loaded “${c.label}” in ${state.docMode === "general" ? "General Photo ID" : "Passport"} mode. Press Verify Identity.`;
     } catch (_) {
       sampleStatus.textContent = "That sample could not be loaded. Try again.";
     } finally {
@@ -600,6 +601,8 @@
     privacyToggle.setAttribute("aria-checked", state.privacy ? "true" : "false");
     privacyToggle.classList.toggle("is-on", state.privacy);
     privacyLabel.textContent = state.privacy ? "Privacy Shield: ON" : "Privacy Shield: OFF";
+    const badge = $("ram-badge");
+    if (badge) badge.hidden = !state.privacy;
   }
   privacyToggle.addEventListener("click", () => setPrivacy(!state.privacy));
 
@@ -857,10 +860,27 @@
                 : el("div", { class: `proof-empty ${cls || ""}`, text: "Not available" });
   }
 
+  function simBar(value, need, cls) {
+    const fill = el("div", { class: `gauge-fill is-${cls}` });
+    fill.style.width = "0%";
+    requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = `${Math.max(0, Math.min(100, value))}%`; }));
+    const mark = el("div", { class: "gauge-mark", title: `${need}% needed` });
+    mark.style.left = `${Math.max(0, Math.min(100, need))}%`;
+    return el("div", { class: "gauge-track" }, fill, mark);
+  }
+
+  function livenessLine(live) {
+    if (!live || live.status === "NOT_PERFORMED") return el("span", { class: "hint", text: "Liveness: not performed (uploaded photo, use the webcam for a 2-frame motion check)" });
+    if (live.status === "PASS") return el("span", null, "Liveness: ", statusText("2-frame motion PASSED", "real"), el("span", { class: "hint", text: ` · ${live.motion_percent}% of the face moved` }));
+    if (live.status === "FAIL") return el("span", null, "Liveness: ", statusText("No natural motion (possible photo or screen)", "fake"));
+    return el("span", null, "Liveness: ", statusText("Invalid data", "review"));
+  }
+
   function buildProof(data) {
     const proof = data.proof || {};
-    const bio = (data.layers || {}).biometric || {};
-    const ela = (data.layers || {}).ela || {};
+    const layers = data.layers || {};
+    const bio = layers.biometric || {};
+    const ela = layers.ela || {};
     const media = data.media || {};
     const out = [];
     if (!data.quality_gate) {
@@ -868,25 +888,29 @@
       const need = pct(bio.threshold || 0.5);
       const ft = faceTier(bio);
       out.push(el("section", { class: "proof-panel" },
-        el("h3", { class: "proof-title", text: "Biometric Face Match" }),
+        el("h3", { class: "proof-title", text: "Biometric Comparison" }),
         el("div", { class: "proof-pair proof-faces" },
           el("figure", null, proofImg(proof.document_face, "Portrait cropped from the ID", "proof-face"), el("figcaption", { text: "ID portrait" })),
           el("figure", null, proofImg(proof.selfie_face || media.selfie_url, "Live capture or selfie", "proof-face"), el("figcaption", { text: "Live capture" }))),
-        el("p", { class: "proof-score" }, el("span", { class: `sim-badge is-${ft.cls}` },
-          el("b", { class: "mono", text: `${sim}%` }), ` ${ft.name}`),
-          el("span", { class: "hint", text: ` cosine similarity · ${need}% needed to pass` }))));
+        el("div", { class: "sim-row" },
+          el("div", { class: "gauge-row" }, el("span", { text: "Face similarity (cosine)" }),
+            el("span", { class: `sim-badge is-${ft.cls}` }, el("b", { class: "mono", text: `${sim}%` }), ` ${ft.name}`)),
+          simBar(sim, need, ft.cls),
+          el("p", { class: "hint", text: `${need}% needed to pass` })),
+        el("p", { class: "proof-score" }, livenessLine(layers.liveness))));
     }
     const regions = (ela.suspicious_regions || []).length;
     out.push(el("section", { class: "proof-panel" },
-      el("h3", { class: "proof-title", text: "Document Tamper Analysis" }),
+      el("h3", { class: "proof-title", text: "Pixel Tamper Forensics" }),
       el("div", { class: "proof-pair" },
         el("figure", null, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"), el("figcaption", { text: "Uploaded document" })),
-        el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis view", "proof-doc"), el("figcaption", { text: "ELA tamper analysis" }))),
+        el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis heatmap", "proof-doc"), el("figcaption", { text: "ELA heatmap" }))),
       el("p", { class: "proof-score" }, data.quality_gate
         ? el("span", { class: "hint", text: "Forensics were skipped because the photo quality was too low." })
         : ela.tampered
           ? el("span", null, statusText(`${regions} edited ${regions === 1 ? "region" : "regions"} outlined`, "fake"), el("span", { class: "hint", text: " · localized compression anomalies" }))
-          : el("span", null, statusText("Uniform baseline", "real"), el("span", { class: "hint", text: " · no localized compression anomalies" })))));
+          : el("span", null, statusText("Uniform baseline", "real"), el("span", { class: "hint", text: " · no localized compression anomalies" }))),
+      el("p", { class: "proof-explain", text: "The image is re-saved as JPEG and compared with the upload. Untouched areas change evenly; pasted or retouched areas change differently and appear bright in the heatmap." })));
     return out;
   }
 
@@ -1416,6 +1440,126 @@
       else node.classList.add("is-in");
     });
   }
+
+  // ------------------------------------------------------------------ home showcase animations
+  // Count-up numbers inside a showcase card once it scrolls into view.
+  function countDecimal(node) {
+    const to = Number(node.dataset.to);
+    const dec = Number(node.dataset.dec || 0);
+    const suffix = node.dataset.suffix || "";
+    if (!Number.isFinite(to)) return;
+    if (reduceMotion) { node.textContent = to.toFixed(dec) + suffix; return; }
+    const t0 = performance.now();
+    const dur = 1400;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      node.textContent = (to * (1 - Math.pow(1 - k, 3))).toFixed(dec) + suffix;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // 128-D embedding preview: 32 bars from a fixed pseudo-random sequence. The live-frame copy is
+  // the same vector with small noise, which is what a genuine match looks like.
+  document.querySelectorAll(".emb").forEach((box) => {
+    let x = Number(box.dataset.seed || 1) * 9301;
+    const rnd = () => { x = (x * 9301 + 49297) % 233280; return x / 233280; };
+    const jitter = box.dataset.jitter ? 1 : 0;
+    for (let i = 0; i < 32; i++) {
+      const base = 0.18 + rnd() * 0.82;
+      const noise = jitter ? (rnd() - 0.5) * 0.16 : (rnd(), 0);
+      const bar = el("i");
+      bar.style.setProperty("--h", `${Math.round(Math.max(0.06, Math.min(1, base + noise)) * 100)}%`);
+      bar.style.setProperty("--i", String(i));
+      box.append(bar);
+    }
+  });
+
+  // MRZ check digit, step by step: ICAO 9303 weights 7-3-1, sum, modulo 10.
+  // Genuine birth date 990514 (check digit 2) alternates with a tampered 990914 that keeps the old "2".
+  const mrzBox = document.querySelector('[data-anim="mrz"]');
+  const MRZ_CASES = [
+    { name: "GENUINE", digits: "990514", printed: "2", edited: -1 },
+    { name: "TAMPERED", digits: "990914", printed: "2", edited: 3 },
+  ];
+  const WEIGHTS = [7, 3, 1];
+  let mrzTimer = null;
+  let mrzVisible = false;
+  let mrzCase = 0;
+  function mrzCells(row, values, cls) {
+    row.replaceChildren(...values.map((v, i) => (v === null ? el("span", { class: "gap", text: row.id === "mrz-digits" ? "|" : "" })
+      : el("span", { class: `c ${cls ? cls(i) : ""}`, text: String(v) }))));
+  }
+  function mrzRender(caseIdx, upto) {
+    const c = MRZ_CASES[caseIdx];
+    const d = c.digits.split("").map(Number);
+    const products = d.map((v, i) => v * WEIGHTS[i % 3]);
+    const sum = products.slice(0, upto).reduce((a, b) => a + b, 0);
+    const caseNode = $("mrz-case");
+    caseNode.textContent = c.name === "GENUINE" ? "GENUINE · 14 MAY 1999" : "TAMPERED · MONTH 05 → 09";
+    caseNode.classList.toggle("is-bad", c.name !== "GENUINE");
+    mrzCells($("mrz-digits"), [...d, null, c.printed], (i) => [
+      i === upto - 1 && upto <= 6 ? "is-active" : "", i === c.edited ? "is-edit" : "", i === 7 ? "is-check" : ""].join(" "));
+    mrzCells($("mrz-weights"), [...d.map((_, i) => `×${WEIGHTS[i % 3]}`), null, "check"]);
+    mrzCells($("mrz-products"), [...products, null, ""], (i) => (i < upto ? "is-on" : ""));
+    $("mrz-sum").textContent = `Σ = ${products.slice(0, upto).join(" + ") || "0"}${upto ? ` = ${sum}` : ""}`;
+    const out = $("mrz-out");
+    if (upto >= 6) {
+      const check = sum % 10;
+      const ok = String(check) === c.printed;
+      out.className = `mrz-out mono ${ok ? "is-ok" : "is-bad"}`;
+      out.textContent = ok ? `${sum} mod 10 = ${check} = printed ${c.printed} · CHECKSUM VALID`
+                           : `${sum} mod 10 = ${check} ≠ printed ${c.printed} · CHECK DIGIT MISMATCH`;
+    } else {
+      out.className = "mrz-out mono";
+      out.textContent = "";
+    }
+  }
+  function mrzLoop() {
+    let step = 0;
+    clearInterval(mrzTimer);
+    mrzRender(mrzCase, 0);
+    mrzTimer = setInterval(() => {
+      if (!mrzVisible) return;
+      step += 1;
+      if (step <= 6) mrzRender(mrzCase, step);
+      if (step >= 13) { mrzCase = (mrzCase + 1) % MRZ_CASES.length; step = 0; mrzRender(mrzCase, 0); }
+    }, 420);
+  }
+  if (mrzBox) {
+    mrzRender(0, 6);
+    if (!reduceMotion && "IntersectionObserver" in window) {
+      new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          mrzVisible = e.isIntersecting;
+          if (mrzVisible && !mrzTimer) mrzLoop();
+        });
+      }, { threshold: 0.3 }).observe(mrzBox);
+    }
+  }
+
+  // Number count-ups start the first time their card is visible
+  if ("IntersectionObserver" in window) {
+    const countObserver = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        e.target.querySelectorAll("[data-to]").forEach(countDecimal);
+        countObserver.unobserve(e.target);
+      });
+    }, { threshold: 0.35 });
+    document.querySelectorAll('[data-anim="quality"], [data-anim="bio"]').forEach((card) => countObserver.observe(card));
+  } else {
+    document.querySelectorAll("[data-to]").forEach(countDecimal);
+  }
+
+  // "See How Detection Works": smooth scroll to the showcase on the same page
+  document.querySelectorAll("[data-scroll]").forEach((a) => a.addEventListener("click", (e) => {
+    const target = $(a.dataset.scroll);
+    if (!target) return;
+    e.preventDefault();
+    const top = target.getBoundingClientRect().top + window.scrollY - 72;
+    window.scrollTo({ top, behavior: reduceMotion ? "auto" : "smooth" });
+  }));
 
   // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
   // Show/hide views; each view's [data-enter] elements then rise in with a 60 ms stagger.

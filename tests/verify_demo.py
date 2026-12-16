@@ -4,7 +4,7 @@ VeriBorder AI - Demo Day verification script
 
 Checks, end to end through the HTTP API:
   1. GET  /api/health returns {"status": "ok"}
-  2. all 12 specimen cases (5 genuine, 7 threats) through POST /api/screen give the
+  2. all 15 specimen cases (5 genuine, 10 threats) through POST /api/screen give the
      expected REAL / FAKE verdict, and how long each one takes
   3. a synthetic General Photo ID with no MRZ (phone photo of a college-style card) plus a
      matching selfie, with privacy_mode=true: REAL verdict, ID number masked, and nothing
@@ -133,11 +133,11 @@ def main() -> int:
         r = client.get("/api/health")
         check("GET /api/health", r.status_code == 200 and r.json() == {"status": "ok"}, str(r.json()))
 
-        print("2. Twelve specimen cases (Privacy Shield on, as in the UI)")
+        print("2. All specimen cases (Privacy Shield on, as in the UI)")
         cases = client.get("/api/samples").json()["cases"]
         times = []
         for c in cases:          # generator order: #01 is screened before #12 (duplicate identity)
-            r, dt = screen(client, fetch(c["document_url"]), fetch(c["selfie_url"]))
+            r, dt = screen(client, fetch(c["document_url"]), fetch(c["selfie_url"]), mode=c.get("doc_mode", "passport"))
             j = r.json() if r.status_code == 200 else {}
             got = VERDICT.get(j.get("verdict_code"), f"HTTP {r.status_code}")
             times.append(dt)
