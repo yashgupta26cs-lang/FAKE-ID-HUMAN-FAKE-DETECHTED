@@ -1,4 +1,4 @@
-/* VeriBorder — Identity & Document Verification (front end)
+/* VeriBorder AI — front end (v15, obsidian rewrite)
    Plain JavaScript, no build step. Every value that comes from the server or from
    an uploaded file name is written with textContent, never as HTML. */
 (() => {
@@ -144,7 +144,6 @@
 
   const workspaceCard = $("workspace-card");
   const progress = $("scan-progress");
-  const progressBar = $("scan-progress-bar");
   const privacyToggle = $("privacy-toggle");
   const privacyLabel = $("privacy-label");
   const modeButtons = Array.from(document.querySelectorAll("[data-doc-mode]"));
@@ -563,28 +562,17 @@
     }
   });
 
-  // ------------------------------------------------------------------ scan state (one real progress bar)
-  // The bar fills while the request is in flight (asymptotically, since the server does not
-  // stream progress) and completes the moment the result arrives. No artificial delay.
-  let progressTimer = null;
-
+  // ------------------------------------------------------------------ scan state (one indeterminate bar)
+  // While /api/screen runs: a single indeterminate progress bar and an optical scanline across
+  // the document preview. Both stop the moment the response arrives. No artificial delay.
   function startScan() {
     workspaceCard.classList.add("is-scanning");
     progress.hidden = false;
-    let p = 4;
-    progressBar.style.width = `${p}%`;
-    progressTimer = setInterval(() => {
-      p += (92 - p) * 0.12;
-      progressBar.style.width = `${p.toFixed(1)}%`;
-    }, 120);
   }
 
   function stopScan() {
-    clearInterval(progressTimer);
-    progressTimer = null;
     workspaceCard.classList.remove("is-scanning");
     progress.hidden = true;
-    progressBar.style.width = "0%";
   }
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -611,7 +599,7 @@
     state.privacy = Boolean(on);
     privacyToggle.setAttribute("aria-checked", state.privacy ? "true" : "false");
     privacyToggle.classList.toggle("is-on", state.privacy);
-    privacyLabel.textContent = state.privacy ? "Privacy Shield: ON (Zero-Retention & ID Masking)" : "Privacy Shield: OFF (scan kept in Audit History)";
+    privacyLabel.textContent = state.privacy ? "Privacy Shield: ON" : "Privacy Shield: OFF";
   }
   privacyToggle.addEventListener("click", () => setPrivacy(!state.privacy));
 
@@ -622,7 +610,7 @@
     hide(verifyError);
     verifyBtn.disabled = true;
     verifyBtn.textContent = "Verifying…";
-    verifyHint.textContent = "Screening document and biometric data...";
+    verifyHint.textContent = "";
     startScan();
     const slow = setTimeout(() => {
       verifyHint.textContent = "Still working. If the server was asleep it can take up to a minute to wake up.";
@@ -643,7 +631,6 @@
         const detail = data && typeof data.detail === "string" ? data.detail : null;
         throw new Error(detail || `Verification failed (error ${res.status}). Try again.`);
       }
-      progressBar.style.width = "100%";
       stopCamera();
       renderResult(data);
     } catch (err) {
@@ -655,7 +642,7 @@
       clearTimeout(slow);
       stopScan();
       state.busy = false;
-      verifyBtn.textContent = "Verify Identity";
+      verifyBtn.replaceChildren("Verify Identity ", el("span", { class: "arrow", "aria-hidden": "true", text: "→" }));
       updateVerify();
     }
   }
@@ -819,14 +806,12 @@
     const verdictBox = $("verdict");
     verdictBox.className = `verdict is-${tier.cls}`;
     $("verdict-tier").textContent = tier.name;
-    const scoreBox = $("verdict-score");
     const hasScore = data.trust_score !== null && data.trust_score !== undefined;
-    scoreBox.replaceChildren(
-      el("span", { class: "vs-num", text: hasScore ? String(Number(data.trust_score) || 0) : "—" }),
-      el("span", { class: "vs-of", text: "/100" }),
-      el("span", { class: "vs-cap", text: "Trust score" }));
-    const iconBox = $("verdict-icon");
-    iconBox.innerHTML = ICONS[v.icon];
+    const score = hasScore ? Math.max(0, Math.min(100, Number(data.trust_score) || 0)) : 0;
+    countTo($("verdict-score"), hasScore ? score : null);
+    const meter = $("verdict-meter");
+    meter.style.width = "0%";
+    requestAnimationFrame(() => requestAnimationFrame(() => { meter.style.width = `${score}%`; }));
     const lowQuality = Boolean(data.quality_gate);
     $("verdict-label").textContent = lowQuality ? "CHECK AGAIN — LOW IMAGE QUALITY" : v.label;
     $("verdict-summary").textContent = lowQuality
@@ -837,9 +822,9 @@
 
     const secs = Number(data.processing_time_ms) / 1000;
     $("verdict-meta").replaceChildren(
-      "Checked in ", el("span", { class: "mono", text: `${Number.isFinite(secs) ? secs.toFixed(2) : "—"} s` }),
+      "Checked in ", el("span", { class: "num", text: `${Number.isFinite(secs) ? secs.toFixed(2) : "—"} s` }),
       " · Mode ", el("strong", { text: data.doc_mode === "general" ? "General Photo ID" : "Passport (MRZ Check)" }),
-      " · Reference ", el("span", { class: "mono", text: data.scan_id || "—" }));
+      " · Reference ", el("span", { class: "num", text: data.scan_id || "—" }));
 
     const list = $("reasons");
     list.replaceChildren(...buildReasons(data).map((r) =>
@@ -895,10 +880,7 @@
     out.push(el("section", { class: "proof-panel" },
       el("h3", { class: "proof-title", text: "Document Tamper Analysis" }),
       el("div", { class: "proof-pair" },
-        el("figure", { class: "stamp-host" }, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"),
-          el("span", { class: `stamp is-${data.quality_gate ? "review" : verdictKind(data.verdict_code || data.verdict)}`, "aria-hidden": "true",
-            text: data.quality_gate ? "RETAKE" : VERDICTS[verdictKind(data.verdict_code || data.verdict)].short }),
-          el("figcaption", { text: "Uploaded document" })),
+        el("figure", null, proofImg(proof.document || media.aligned_url || media.document_url, "Uploaded document", "proof-doc"), el("figcaption", { text: "Uploaded document" })),
         el("figure", null, proofImg(proof.ela || media.ela_heatmap_url, "Error level analysis view", "proof-doc"), el("figcaption", { text: "ELA tamper analysis" }))),
       el("p", { class: "proof-score" }, data.quality_gate
         ? el("span", { class: "hint", text: "Forensics were skipped because the photo quality was too low." })
@@ -1378,144 +1360,66 @@
     }
   });
 
-  // ------------------------------------------------------------------ hero face mesh (canvas)
-  // A procedural low-poly face template (static/face-mesh.json, not a real person) drawn with a
-  // gentle 3D turn, a draw-in on load and a scan line. Paused when off screen or the tab is hidden;
-  // a single still frame when the visitor prefers reduced motion.
-  function startFaceMesh() {
-    const canvas = $("face-mesh");
-    if (!canvas || !canvas.getContext) return;
-    const ctx = canvas.getContext("2d");
-    const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let mesh = null, W = 0, H = 0, dpr = 1, raf = 0, visible = true, t0 = performance.now();
+  // ------------------------------------------------------------------ motion
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    function resize() {
-      const r = canvas.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = r.width; H = r.height;
-      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-      if (still && mesh) draw(6000);
-    }
-
-    function prepare(data) {
-      const pts = data.points;
-      const feature = new Set();
-      Object.values(data.strokes).forEach((s) => s.forEach((i) => feature.add(i)));
-      // Deterministic sparse look: drop some interior cheek / forehead triangles, never feature ones
-      let seed = 7;
-      const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-      const tris = data.tris.map((tr) => {
-        const cy = (pts[tr[0]][1] + pts[tr[1]][1] + pts[tr[2]][1]) / 3;
-        const nearFeature = tr.some((i) => feature.has(i));
-        return { v: tr, cy, keep: nearFeature || rnd() > 0.28, shard: !nearFeature && rnd() > 0.93 };
-      }).filter((tr) => tr.keep);
-      tris.sort((a, b) => a.cy - b.cy);
-      tris.forEach((tr, i) => { tr.delay = (i / tris.length) * 1500 + (tr.shard ? 400 : 0); tr.phase = rnd() * 6.28; });
-      return { pts, tris, strokes: Object.values(data.strokes), marks: data.landmarks };
-    }
-
-    function draw(now) {
-      const t = now - t0;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      const top = 58, bottom = 84;   // keep clear of the HUD labels and readout
-      const scale = Math.min(W / 1.35, (H - top - bottom) / 1.32);
-      const ox = W / 2, oy = top + (H - top - bottom - 1.3 * scale) / 2;
-      const yaw = still ? -0.18 : Math.sin(t / 2600) * 0.24 - 0.06;
-      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
-      const P = mesh.pts.map(([x, y, z]) => [ox + ((x - 0.5) * cosY + z * sinY) * scale, oy + y * scale]);
-      const scanY = still ? -1 : oy + (((t / 3600) % 1) * 1.45 - 0.08) * scale;
-
-      for (const tr of mesh.tris) {
-        const k = still ? 1 : Math.min(1, Math.max(0, (t - tr.delay) / 500));
-        if (k <= 0) continue;
-        let [a, b, c] = tr.v.map((i) => P[i]);
-        if (tr.shard) {   // a few triangles drift outward, like the mesh is still assembling
-          const cx = (a[0] + b[0] + c[0]) / 3, cy = (a[1] + b[1] + c[1]) / 3;
-          const d = (still ? 0.5 : 0.5 + 0.5 * Math.sin(t / 1400 + tr.phase)) * 0.09 * scale;
-          const nx = (cx - ox) / scale, ny = (cy - oy - 0.55 * scale) / scale;
-          const len = Math.hypot(nx, ny) || 1;
-          const dx = (nx / len) * d, dy = (ny / len) * d;
-          a = [a[0] + dx, a[1] + dy]; b = [b[0] + dx, b[1] + dy]; c = [c[0] + dx, c[1] + dy];
-        }
-        const cy = (a[1] + b[1] + c[1]) / 3;
-        const near = Math.max(0, 1 - Math.abs(cy - scanY) / (0.09 * scale));
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.closePath();
-        if (near > 0) { ctx.fillStyle = `rgba(37,99,235,${0.16 * near * k})`; ctx.fill(); }
-        ctx.strokeStyle = near > 0
-          ? `rgba(${Math.round(148 - 52 * near)},${Math.round(163 + 2 * near)},${Math.round(184 + 66 * near)},${(0.3 + 0.6 * near) * k})`
-          : `rgba(148,163,184,${0.3 * k})`;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-
-      const strokeK = still ? 1 : Math.min(1, Math.max(0, (t - 900) / 900));
-      if (strokeK > 0) {
-        ctx.strokeStyle = `rgba(226,232,240,${0.85 * strokeK})`;
-        ctx.lineWidth = 1.4;
-        for (const s of mesh.strokes) {
-          ctx.beginPath();
-          s.forEach((i, j) => (j ? ctx.lineTo(P[i][0], P[i][1]) : ctx.moveTo(P[i][0], P[i][1])));
-          ctx.stroke();
-        }
-      }
-
-      const markK = still ? 1 : Math.min(1, Math.max(0, (t - 1700) / 500));
-      if (markK > 0) {
-        mesh.marks.forEach((i, j) => {
-          const [x, y] = P[i];
-          const pulse = still ? 0 : (t / 1600 + j * 0.2) % 1;
-          ctx.fillStyle = `rgba(96,165,250,${markK})`;
-          ctx.fillRect(x - 3, y - 3, 6, 6);
-          if (!still) {
-            ctx.strokeStyle = `rgba(96,165,250,${(1 - pulse) * 0.7 * markK})`;
-            const r = 5 + pulse * 14;
-            ctx.strokeRect(x - r, y - r, r * 2, r * 2);
-          }
-        });
-      }
-
-      if (!still && scanY > oy - 20 && scanY < oy + 1.36 * scale) {
-        const g = ctx.createLinearGradient(0, scanY - 26, 0, scanY + 2);
-        g.addColorStop(0, "rgba(37,99,235,0)");
-        g.addColorStop(1, "rgba(96,165,250,0.35)");
-        ctx.fillStyle = g;
-        ctx.fillRect(ox - 0.62 * scale, scanY - 26, 1.24 * scale, 28);
-        ctx.fillStyle = "rgba(147,197,253,0.9)";
-        ctx.fillRect(ox - 0.62 * scale, scanY, 1.24 * scale, 1.5);
-      }
-    }
-
-    function loop(now) {
-      raf = 0;
-      if (!visible || document.hidden) return;
-      draw(now);
-      raf = requestAnimationFrame(loop);
-    }
-    function kick() { if (!still && !raf && visible && !document.hidden && mesh) raf = requestAnimationFrame(loop); }
-
-    fetch("/static/face-mesh.json?v=13").then((r) => r.json()).then((data) => {
-      mesh = prepare(data);
-      resize();
-      t0 = performance.now();
-      if (still) draw(6000); else kick();
-    }).catch(() => { /* decorative only */ });
-
-    window.addEventListener("resize", () => { resize(); });
-    document.addEventListener("visibilitychange", kick);
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver((entries) => {
-        visible = entries[0].isIntersecting;
-        kick();
-      }).observe(canvas);
-    }
-    // re-measure when the Home view is shown again (hidden views have zero size)
-    return () => { resize(); kick(); };
+  // Trust score count-up (tabular numbers, ~700 ms ease-out)
+  function countTo(node, target) {
+    if (target === null) { node.textContent = "—"; return; }
+    if (reduceMotion) { node.textContent = String(target); return; }
+    const t0 = performance.now();
+    const dur = 700;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      node.textContent = String(Math.round(target * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
-  const refreshMesh = startFaceMesh();
+
+  // Cursor-tracking border spotlight on .spotlight-card
+  document.querySelectorAll(".spotlight-card").forEach((card) => {
+    card.addEventListener("pointermove", (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      card.style.setProperty("--my", `${e.clientY - r.top}px`);
+    });
+  });
+
+  // Holographic sheen on the hero specimen document follows the cursor
+  const docCard = $("doc-card");
+  if (docCard) {
+    docCard.addEventListener("pointermove", (e) => {
+      const r = docCard.getBoundingClientRect();
+      docCard.style.setProperty("--hx", `${((e.clientX - r.left) / r.width) * 100}%`);
+      docCard.style.setProperty("--hy", `${((e.clientY - r.top) / r.height) * 100}%`);
+    });
+  }
+
+  // Staggered entrances (60 ms per element) on scroll and on every view switch
+  document.documentElement.classList.add("js");
+  const enterObserver = "IntersectionObserver" in window && !reduceMotion
+    ? new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting) return;
+          e.target.classList.add("is-in");
+          enterObserver.unobserve(e.target);
+        });
+      }, { threshold: 0.08, rootMargin: "0px 0px -20px 0px" })
+    : null;
+  function enter(root) {
+    const items = Array.from(root.querySelectorAll("[data-enter]"));
+    items.forEach((node, i) => {
+      node.classList.remove("is-in");
+      node.style.transitionDelay = `${Math.min(i, 10) * 60}ms`;
+      if (enterObserver) enterObserver.observe(node);
+      else node.classList.add("is-in");
+    });
+  }
 
   // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
-  // Instant view switching: plain show/hide, no transitions. The hash keeps the back button working.
+  // Show/hide views; each view's [data-enter] elements then rise in with a 60 ms stagger.
+  // The hash keeps the back button working.
   const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
                   "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs" };
 
@@ -1523,13 +1427,13 @@
     const key = VIEWS[name] ? name : "home";
     for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== key;
     document.querySelectorAll("[data-view]").forEach((a) => {
-      if (a.classList.contains("mainnav-link")) {
+      if (a.classList.contains("nav-link")) {
         if (a.dataset.view === key) a.setAttribute("aria-current", "page");
         else a.removeAttribute("aria-current");
       }
     });
     if (key !== "scanner") stopCamera();
-    if (key === "home" && refreshMesh) requestAnimationFrame(refreshMesh);
+    enter($(VIEWS[key]));
     if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
     window.scrollTo(0, 0);
   }
@@ -1539,9 +1443,16 @@
   }));
   window.addEventListener("popstate", () => showView(location.hash.slice(1), false));
 
+  const nav = document.querySelector(".nav");
+  const onScroll = () => nav && nav.classList.toggle("is-scrolled", window.scrollY > 8);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
   // ------------------------------------------------------------------ start
-  // Silent wake-up ping: a sleeping Render instance starts while the visitor reads the home page.
-  fetch("/api/health", { cache: "no-store" }).catch(() => { /* offline: the scanner will report it */ });
+  // Silent wake-up ping on DOMContentLoaded: a sleeping Render instance starts while the visitor reads Home.
+  const ping = () => fetch("/api/health", { cache: "no-store" }).catch(() => { /* offline: the scanner will report it */ });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ping, { once: true });
+  else ping();
   showView(location.hash.slice(1) || "home", false);
   setDocMode("passport");
   setPrivacy(true);
