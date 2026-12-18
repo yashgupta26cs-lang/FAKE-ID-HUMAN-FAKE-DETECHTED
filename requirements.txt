@@ -7,3 +7,4 @@ Pillow==11.0.0
 pytesseract==0.3.13
 mrz==0.6.2
 fpdf2==2.8.1
+psycopg[binary]==3.3.10

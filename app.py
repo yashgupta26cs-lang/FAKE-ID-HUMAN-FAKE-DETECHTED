@@ -16,8 +16,8 @@ POST   /api/screen     run the screening pipeline on document_image + live_selfi
 GET    /api/logs       recent scan history + live terminal metrics
 DELETE /api/logs       clear scan history (demo reset)
 GET    /api/blacklist  active watchlist entries (alias: GET /api/watchlist)
-POST   /api/watchlist  add a document number + reason to the watchlist
-DELETE /api/watchlist/{doc_number}  remove a watchlist entry
+POST   /api/watchlist  add a document number + reason to the watchlist   (needs X-Watchlist-Password)
+DELETE /api/watchlist/{doc_number}  remove a watchlist entry          (needs X-Watchlist-Password)
 GET    /api/health     liveness probe
 GET    /api/report/{id} on-demand PDF report of a recent verification
 GET    /api/samples    the twelve test cases (5 genuine, 7 threats) for the "Load Test Sample" menu
@@ -31,6 +31,7 @@ import gc
 import io
 import os
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -39,7 +40,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -747,7 +748,21 @@ def clear_logs() -> Dict[str, Any]:
 @app.get("/api/watchlist")
 def blacklist() -> Dict[str, Any]:
     entries = database.get_blacklist()
-    return {"count": len(entries), "entries": entries}
+    return {"count": len(entries), "entries": entries, "storage": database.watchlist_storage()}
+
+
+def require_watchlist_password(x_watchlist_password: Optional[str] = Header(None)) -> None:
+    """Simple shared-password check for watchlist edits (POST / DELETE).
+
+    The password comes from the VERIBORDER_WATCHLIST_PASSWORD environment variable.
+    When it is not set, editing is locked so a public deploy cannot be changed by anyone.
+    """
+    expected = os.environ.get("VERIBORDER_WATCHLIST_PASSWORD", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Watchlist editing is locked: no password is set on the server.")
+    given = (x_watchlist_password or "").encode()
+    if not secrets.compare_digest(given, expected.encode()):
+        raise HTTPException(status_code=401, detail="Wrong or missing watchlist password.")
 
 
 class WatchlistEntry(BaseModel):
@@ -768,7 +783,7 @@ def _clean_doc_number(raw: str) -> str:
     return doc
 
 
-@app.post("/api/watchlist", status_code=201)
+@app.post("/api/watchlist", status_code=201, dependencies=[Depends(require_watchlist_password)])
 def watchlist_add(entry: WatchlistEntry) -> Dict[str, Any]:
     """Officer action: flag a document number. Every later scan of it is rejected."""
     doc = _clean_doc_number(entry.doc_number)
@@ -784,7 +799,7 @@ def watchlist_add(entry: WatchlistEntry) -> Dict[str, Any]:
     return {"status": "added", "entry": record, "count": len(database.get_blacklist())}
 
 
-@app.delete("/api/watchlist/{doc_number}")
+@app.delete("/api/watchlist/{doc_number}", dependencies=[Depends(require_watchlist_password)])
 def watchlist_remove(doc_number: str) -> Dict[str, Any]:
     """Officer action: remove a document number from the watchlist."""
     doc = _clean_doc_number(doc_number)

@@ -20,3 +20,9 @@ services:
         value: "300"
       - key: VERIBORDER_DUPLICATE_THRESHOLD
         value: "0.82"
+      # Officer password for watchlist edits (asked for in the Render dashboard, not stored in git)
+      - key: VERIBORDER_WATCHLIST_PASSWORD
+        sync: false
+      # Postgres URL (e.g. free Neon database) so the watchlist survives redeploys
+      - key: VERIBORDER_WATCHLIST_DB_URL
+        sync: false
