@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=16">
+  <link rel="stylesheet" href="/static/style.css?v=17">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
@@ -612,6 +612,7 @@
         <div class="wl-field"><label for="wl-doc">Document number</label><input id="wl-doc" name="doc_number" class="input num" autocomplete="off" spellcheck="false" maxlength="15" placeholder="e.g. K4821739" required></div>
         <div class="wl-field wl-grow"><label for="wl-reason">Reason</label><input id="wl-reason" name="reason" class="input" autocomplete="off" maxlength="200" placeholder="e.g. Reported stolen" required></div>
         <div class="wl-field"><label for="wl-level">Level</label><select id="wl-level" name="alert_level"><option value="RED">Red</option><option value="ORANGE">Orange</option><option value="YELLOW">Yellow</option></select></div>
+        <div class="wl-field"><label for="wl-pass">Officer password</label><input id="wl-pass" name="password" type="password" class="input" autocomplete="current-password" maxlength="128" placeholder="Needed to add or remove"></div>
         <button type="submit" class="btn btn-primary btn-sm" id="wl-add">Add to watchlist</button>
       </form>
       <p class="field-error" id="wl-error" role="alert" hidden></p>
@@ -634,6 +635,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=16" defer></script>
+  <script src="/static/app.js?v=17" defer></script>
 </body>
 </html>

@@ -9,12 +9,14 @@ Checks, end to end through the HTTP API:
   3. a synthetic General Photo ID with no MRZ (phone photo of a college-style card) plus a
      matching selfie, with privacy_mode=true: REAL verdict, ID number masked, and nothing
      personal written to SQLite or to the uploads folder
-  4. watchlist add (POST) and delete (DELETE), checked with GET
+  4. watchlist add (POST) and delete (DELETE), checked with GET; both refuse a missing or
+     wrong password (X-Watchlist-Password), and in-process the store survives a restart
 
 Usage
 -----
     python tests/verify_demo.py                       # in-process server, temporary DB + uploads
-    python tests/verify_demo.py --base-url https://veriborder-ai.onrender.com --max-seconds 8
+    python tests/verify_demo.py --base-url https://veriborder-ai.onrender.com --max-seconds 8 \
+        --watchlist-password "$VERIBORDER_WATCHLIST_PASSWORD"
 
 In-process mode needs sample_docs/ (run `python generate_samples.py` first) and Tesseract.
 Exit code 0 when every check passes.
@@ -65,15 +67,16 @@ class Remote:
     def get(self, path):
         return self._send("GET", path)
 
-    def delete(self, path):
-        return self._send("DELETE", path)
+    def delete(self, path, headers=None):
+        return self._send("DELETE", path, headers=headers)
 
-    def post(self, path, json=None, files=None, data=None):
+    def post(self, path, json=None, files=None, data=None, headers=None):
         import json as _json
         import uuid
 
         if json is not None:
-            return self._send("POST", path, _json.dumps(json).encode(), {"Content-Type": "application/json"})
+            return self._send("POST", path, _json.dumps(json).encode(),
+                              {"Content-Type": "application/json", **(headers or {})})
         boundary = uuid.uuid4().hex
         body = b""
         for k, v in (data or {}).items():
@@ -107,6 +110,8 @@ def main() -> int:
     ap.add_argument("--base-url", help="test a running server instead of an in-process one")
     ap.add_argument("--max-seconds", type=float, default=2.5,
                     help="per-scan time limit (default 2.5 s; the target is about 1.5-2 s)")
+    ap.add_argument("--watchlist-password", default=os.environ.get("VERIBORDER_WATCHLIST_PASSWORD", ""),
+                    help="officer password for watchlist edits (live mode; in-process mode sets its own)")
     args = ap.parse_args()
 
     tmp = None
@@ -120,6 +125,10 @@ def main() -> int:
         upload_dir = os.path.join(tmp, "uploads")
         os.environ["VERIBORDER_DB"] = db_path
         os.environ["VERIBORDER_UPLOADS"] = upload_dir
+        os.environ.pop("VERIBORDER_WATCHLIST_DB_URL", None)
+        os.environ.pop("VERIBORDER_WATCHLIST_DB", None)
+        args.watchlist_password = "test-officer-pass"
+        os.environ["VERIBORDER_WATCHLIST_PASSWORD"] = args.watchlist_password
         from fastapi.testclient import TestClient
 
         import app as veriborder_app
@@ -184,16 +193,39 @@ def main() -> int:
 
         print("4. Watchlist add and delete")
         doc_no = "TEST4821X"
-        r = client.post("/api/watchlist", json={"doc_number": doc_no, "reason": "Automated test entry",
-                                                "alert_level": "ORANGE"})
+        entry = {"doc_number": doc_no, "reason": "Automated test entry", "alert_level": "ORANGE"}
+        auth = {"X-Watchlist-Password": args.watchlist_password}
+        wrong = {"X-Watchlist-Password": "not-the-password"}
+        check("GET /api/watchlist needs no password", client.get("/api/watchlist").status_code == 200)
+        r = client.post("/api/watchlist", json=entry)
+        check("POST without a password is refused", r.status_code in (401, 503), str(r.status_code))
+        r = client.post("/api/watchlist", json=entry, headers=wrong)
+        check("POST with a wrong password is refused", r.status_code in (401, 503), str(r.status_code))
+        r = client.post("/api/watchlist", json=entry, headers=auth)
         check("POST /api/watchlist", r.status_code == 201, str(r.json()))
         listed = [e["doc_number"] for e in client.get("/api/watchlist").json()["entries"]]
         check("GET /api/watchlist shows the entry", doc_no in listed)
+        if not args.base_url:
+            import database
+
+            seed = database.SEED_BLACKLIST[0][0]
+            removed_seed = client.delete(f"/api/watchlist/{seed}", headers=auth).status_code == 200
+            database.init_db()                      # what a restart / redeploy runs on the same store
+            listed = [e["doc_number"] for e in client.get("/api/watchlist").json()["entries"]]
+            check("added entry survives a restart", doc_no in listed)
+            check("removed seed entry stays removed after a restart", removed_seed and seed not in listed)
+            s0 = database.SEED_BLACKLIST[0]
+            client.post("/api/watchlist", headers=auth, json={"doc_number": s0[0], "reason": s0[3],
+                                                              "alert_level": s0[4], "holder_name": s0[1],
+                                                              "nationality": s0[2]})
         r = client.delete(f"/api/watchlist/{doc_no}")
+        check("DELETE without a password is refused", r.status_code in (401, 503), str(r.status_code))
+        r = client.delete(f"/api/watchlist/{doc_no}", headers=auth)
         check("DELETE /api/watchlist/{doc}", r.status_code == 200, str(r.json()))
         listed = [e["doc_number"] for e in client.get("/api/watchlist").json()["entries"]]
         check("entry is gone", doc_no not in listed)
-        check("deleting it again gives 404", client.delete(f"/api/watchlist/{doc_no}").status_code == 404)
+        check("deleting it again gives 404",
+              client.delete(f"/api/watchlist/{doc_no}", headers=auth).status_code == 404)
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)       # temporary DB + uploads

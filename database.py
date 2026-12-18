@@ -7,6 +7,21 @@ Tables
 blacklisted_docs : watchlist of stolen / forged / wanted documents
 scan_history     : every screening decision with its biometric face signature
 
+Where the watchlist lives
+-------------------------
+The watchlist is the only data that has to survive a redeploy, so it can be kept
+apart from the scan history:
+
+* VERIBORDER_WATCHLIST_DB_URL = postgresql://...  -> a Postgres database (for example a
+  free Neon or Supabase database). Use this on Render's free plan, whose disk is wiped
+  on every deploy and restart.
+* VERIBORDER_WATCHLIST_DB = /var/data/watchlist.db -> a SQLite file on a persistent disk
+  (for example a Render disk mounted at /var/data, paid plans only).
+* neither -> the watchlist sits in the main SQLite file (VERIBORDER_DB), as before.
+
+The demo seed entries are inserted once per store, so an entry an officer removes
+stays removed after a restart.
+
 All watchlist records below are FICTIONAL demo data.
 """
 
@@ -32,7 +47,11 @@ DB_PATH = os.environ.get(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "border_security.db"),
 )
 
+WATCHLIST_DB_URL = os.environ.get("VERIBORDER_WATCHLIST_DB_URL", "").strip()
+WATCHLIST_DB_PATH = os.environ.get("VERIBORDER_WATCHLIST_DB", "").strip() or DB_PATH
+
 _WRITE_LOCK = threading.Lock()
+_WATCHLIST_BACKEND = "sqlite"   # set by init_db(): "postgres" or "sqlite"
 
 SEED_BLACKLIST = [
     ("P89451203", "DMITRI ANTON VOLKOV", "UTO",
@@ -76,21 +95,9 @@ def get_connection() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """Create tables/indexes and pre-seed the watchlist (idempotent)."""
+    """Create tables/indexes and pre-seed the watchlist once (idempotent)."""
     os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
     with _WRITE_LOCK, get_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS blacklisted_docs (
-                doc_number   TEXT PRIMARY KEY,
-                holder_name  TEXT,
-                nationality  TEXT,
-                reason       TEXT,
-                alert_level  TEXT,
-                flagged_date TEXT
-            )
-            """
-        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS scan_history (
@@ -110,14 +117,91 @@ def init_db() -> None:
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_ts ON scan_history(timestamp)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_doc ON scan_history(doc_number)")
-        conn.executemany(
-            """
-            INSERT OR IGNORE INTO blacklisted_docs
-                (doc_number, holder_name, nationality, reason, alert_level, flagged_date)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            SEED_BLACKLIST,
-        )
+    _init_watchlist()
+
+
+# ---------------------------------------------------------------------------
+# Watchlist store (Postgres when VERIBORDER_WATCHLIST_DB_URL is set, else SQLite)
+# ---------------------------------------------------------------------------
+_WATCHLIST_COLS = "doc_number, holder_name, nationality, reason, alert_level, flagged_date"
+_WATCHLIST_ORDER = (
+    " ORDER BY CASE alert_level WHEN 'RED' THEN 0 WHEN 'ORANGE' THEN 1 WHEN 'YELLOW' THEN 2 ELSE 3 END,"
+    " flagged_date DESC"
+)
+
+
+@contextmanager
+def _watchlist_connection() -> Iterator[Any]:
+    """Yield a DB-API cursor-like connection for the watchlist store."""
+    if _WATCHLIST_BACKEND == "postgres":
+        import psycopg
+        from psycopg.rows import dict_row
+
+        with psycopg.connect(WATCHLIST_DB_URL, row_factory=dict_row, connect_timeout=10) as conn:
+            yield conn           # commits on clean exit, rolls back on error
+        return
+    conn = sqlite3.connect(WATCHLIST_DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _wl_sql(sql: str) -> str:
+    """Queries are written with '?' placeholders; Postgres (psycopg) wants '%s'."""
+    return sql.replace("?", "%s") if _WATCHLIST_BACKEND == "postgres" else sql
+
+
+def _wl_exec(conn: Any, sql: str, params: Sequence[Any] = ()) -> Any:
+    return conn.execute(_wl_sql(sql), tuple(params))
+
+
+def _init_watchlist() -> None:
+    global _WATCHLIST_BACKEND
+    _WATCHLIST_BACKEND = "sqlite"
+    if WATCHLIST_DB_URL:
+        try:
+            import psycopg
+
+            with psycopg.connect(WATCHLIST_DB_URL, connect_timeout=10):
+                pass
+            _WATCHLIST_BACKEND = "postgres"
+        except Exception as exc:  # noqa: BLE001 - keep the scanner usable if the DB is down
+            print(f"[VeriBorder] WARNING: watchlist database unreachable ({exc.__class__.__name__}: {exc}); "
+                  f"using local SQLite at {WATCHLIST_DB_PATH}. Watchlist edits will NOT survive a redeploy.")
+    if _WATCHLIST_BACKEND == "sqlite":
+        os.makedirs(os.path.dirname(os.path.abspath(WATCHLIST_DB_PATH)), exist_ok=True)
+
+    with _WRITE_LOCK, _watchlist_connection() as conn:
+        _wl_exec(conn, """
+            CREATE TABLE IF NOT EXISTS blacklisted_docs (
+                doc_number   TEXT PRIMARY KEY,
+                holder_name  TEXT,
+                nationality  TEXT,
+                reason       TEXT,
+                alert_level  TEXT,
+                flagged_date TEXT
+            )""")
+        _wl_exec(conn, "CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)")
+        seeded = _wl_exec(conn, "SELECT value FROM app_meta WHERE key = ?", ("watchlist_seeded",)).fetchone()
+        if not seeded:
+            for row in SEED_BLACKLIST:
+                _wl_exec(conn, f"INSERT INTO blacklisted_docs ({_WATCHLIST_COLS}) VALUES (?, ?, ?, ?, ?, ?) "
+                               "ON CONFLICT (doc_number) DO NOTHING", row)
+            _wl_exec(conn, "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                     ("watchlist_seeded", _now_iso()))
+    where = "Postgres (VERIBORDER_WATCHLIST_DB_URL)" if _WATCHLIST_BACKEND == "postgres" else WATCHLIST_DB_PATH
+    print(f"[VeriBorder] Watchlist store: {where}")
+
+
+def watchlist_storage() -> str:
+    """'postgres' or 'sqlite' - shown by GET /api/watchlist so a deploy can be checked."""
+    return _WATCHLIST_BACKEND
 
 
 def check_blacklist(doc_number: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -125,20 +209,15 @@ def check_blacklist(doc_number: Optional[str]) -> Optional[Dict[str, Any]]:
     doc = _normalise_doc_number(doc_number)
     if not doc:
         return None
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM blacklisted_docs WHERE UPPER(doc_number) = ?", (doc,)
-        ).fetchone()
+    with _watchlist_connection() as conn:
+        row = _wl_exec(conn, f"SELECT {_WATCHLIST_COLS} FROM blacklisted_docs WHERE UPPER(doc_number) = ?",
+                       (doc,)).fetchone()
     return dict(row) if row else None
 
 
 def get_blacklist() -> List[Dict[str, Any]]:
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM blacklisted_docs ORDER BY "
-            "CASE alert_level WHEN 'RED' THEN 0 WHEN 'ORANGE' THEN 1 WHEN 'YELLOW' THEN 2 ELSE 3 END, "
-            "flagged_date DESC"
-        ).fetchall()
+    with _watchlist_connection() as conn:
+        rows = _wl_exec(conn, f"SELECT {_WATCHLIST_COLS} FROM blacklisted_docs" + _WATCHLIST_ORDER).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -148,20 +227,21 @@ def add_blacklist_entry(doc_number: str, reason: str, alert_level: str = "RED",
     doc = _normalise_doc_number(doc_number)
     record = (doc, (holder_name or "").strip().upper() or None, (nationality or "").strip().upper() or None,
               reason.strip(), alert_level, datetime.now(timezone.utc).date().isoformat())
-    with _WRITE_LOCK, get_connection() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO blacklisted_docs "
-            "(doc_number, holder_name, nationality, reason, alert_level, flagged_date) VALUES (?, ?, ?, ?, ?, ?)",
-            record,
-        )
+    with _WRITE_LOCK, _watchlist_connection() as conn:
+        _wl_exec(conn,
+                 f"INSERT INTO blacklisted_docs ({_WATCHLIST_COLS}) VALUES (?, ?, ?, ?, ?, ?) "
+                 "ON CONFLICT (doc_number) DO UPDATE SET holder_name = excluded.holder_name, "
+                 "nationality = excluded.nationality, reason = excluded.reason, "
+                 "alert_level = excluded.alert_level, flagged_date = excluded.flagged_date",
+                 record)
     return check_blacklist(doc) or {}
 
 
 def remove_blacklist_entry(doc_number: str) -> bool:
     """Delete a watchlist entry. Returns True when a row was removed."""
     doc = _normalise_doc_number(doc_number)
-    with _WRITE_LOCK, get_connection() as conn:
-        cur = conn.execute("DELETE FROM blacklisted_docs WHERE UPPER(doc_number) = ?", (doc,))
+    with _WRITE_LOCK, _watchlist_connection() as conn:
+        cur = _wl_exec(conn, "DELETE FROM blacklisted_docs WHERE UPPER(doc_number) = ?", (doc,))
         return cur.rowcount > 0
 
 

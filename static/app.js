@@ -1251,6 +1251,16 @@
   const wlForm = $("watchlist-form");
   const wlError = $("wl-error");
   const wlStatus = $("wl-status");
+  // Watchlist edits need the officer password (sent as X-Watchlist-Password; GET stays open).
+  function wlHeaders(extra) {
+    return Object.assign({ "X-Watchlist-Password": $("wl-pass").value }, extra || {});
+  }
+  function needPassword() {
+    if ($("wl-pass").value) return false;
+    show(wlError, "Enter the officer password to change the watchlist.");
+    $("wl-pass").focus();
+    return true;
+  }
   async function apiError(res, fallback) {
     try { const j = await res.json(); if (j && j.detail) return typeof j.detail === "string" ? j.detail : fallback; } catch (_) { /* not JSON */ }
     return fallback;
@@ -1262,13 +1272,16 @@
     const reason = $("wl-reason").value.trim();
     if (!/^[A-Z0-9]{5,15}$/.test(doc)) { show(wlError, "Enter a document number of 5 to 15 letters or digits."); $("wl-doc").focus(); return; }
     if (reason.length < 3) { show(wlError, "Enter a reason (at least 3 characters)."); $("wl-reason").focus(); return; }
+    if (needPassword()) return;
     const btn = $("wl-add");
     btn.disabled = true;
     try {
-      const res = await fetch("/api/watchlist", { method: "POST", headers: { "Content-Type": "application/json" },
+      const res = await fetch("/api/watchlist", { method: "POST", headers: wlHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ doc_number: doc, reason, alert_level: $("wl-level").value }) });
       if (!res.ok) throw new Error(await apiError(res, "The entry could not be added."));
+      const pass = $("wl-pass").value;
       wlForm.reset();
+      $("wl-pass").value = pass;
       wlStatus.textContent = `${doc} added. Any verification of this number now fails.`;
       await loadWatchlist();
     } catch (e) {
@@ -1289,9 +1302,10 @@
       return;
     }
     hide(wlError);
+    if (needPassword()) return;
     btn.disabled = true;
     try {
-      const res = await fetch(`/api/watchlist/${encodeURIComponent(doc)}`, { method: "DELETE" });
+      const res = await fetch(`/api/watchlist/${encodeURIComponent(doc)}`, { method: "DELETE", headers: wlHeaders() });
       if (!res.ok) throw new Error(await apiError(res, "The entry could not be removed."));
       wlStatus.textContent = `${doc} removed from the watchlist.`;
       await loadWatchlist();

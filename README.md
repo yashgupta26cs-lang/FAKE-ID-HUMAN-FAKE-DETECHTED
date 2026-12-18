@@ -33,7 +33,7 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
 - **Document mode**: *Passport (MRZ Check)* runs full ICAO 9303 math. *General Photo ID (DL / College ID / PAN)* never penalises a missing MRZ, reads Name, DOB, ID number (labelled numbers, PAN, Indian DL, Aadhaar-style, VTU USN) and Valid Thru from the printed card, and uses a calibrated "camera" ELA profile (stronger outliers, larger clusters, laminate glare ignored). An expired photo ID is CHECK AGAIN, not FAKE. A passport-mode upload without an MRZ is scored the same way.
 - **Privacy Shield (on by default)**: `privacy_mode=true` processes both images in memory only (nothing written to `uploads/`), masks ID numbers everywhere in the response and PDF (`XXXX-XXXX-4821`), and stores only an anonymous audit row in SQLite (verdict, score, check codes; no name, number, dates or face vector). Duplicate-identity detection between Privacy Shield scans uses a RAM-only index (salted hash of the number + face vector, 1 h expiry, lost on restart).
 - **Visual proof** on the verdict: Panel A, ID portrait vs live capture with the match %; Panel B, uploaded document vs ELA tamper view. Images are returned inline (`proof` in the API response).
-- **Tests**: `python tests/verify_demo.py` (in-process) or `python tests/verify_demo.py --base-url https://veriborder-ai.onrender.com --max-seconds 8` checks health, all 15 specimens (each in its own document mode), a synthetic no-MRZ college ID with Privacy Shield, and watchlist add/delete.
+- **Tests**: `python tests/verify_demo.py` (in-process) or `python tests/verify_demo.py --base-url https://veriborder-ai.onrender.com --max-seconds 8` checks health, all 15 specimens (each in its own document mode), a synthetic no-MRZ college ID with Privacy Shield, and watchlist add/delete (including the password check and, in-process, that the watchlist survives a restart). Live mode needs `--watchlist-password`.
 
 ## Using the web app
 1. **Upload document**: drag and drop the passport or ID data page (or click to browse).
@@ -45,13 +45,13 @@ No verdict depends on a file name or a preset: the sample list only tells the UI
    *Genuine Documents (5)* and *Forged / Tampered (10)*, and selects the document mode the case needs.
    **Download PDF Report** on the result saves a formal record (never downloaded automatically).
    **Watchlist** and **Audit History** in the scanner control strip open the watchlist and the recent verifications. Document numbers can be added to
-   and removed from the watchlist in its dialog.
+   and removed from the watchlist in its dialog, after typing the officer password (`VERIBORDER_WATCHLIST_PASSWORD`).
 
 ## Project layout
 ```
 app.py               FastAPI app (API + static console)
 verifier.py          4-layer screening pipeline
-database.py          SQLite watchlist + scan history (border_security.db)
+database.py          watchlist (SQLite or Postgres) + scan history (SQLite, border_security.db)
 generate_samples.py  15 scanned-style SPECIMEN documents + selfies -> sample_docs/ (offline)
 portraits/           synthetic StyleGAN faces used by the samples (CC BY-NC 4.0, see ATTRIBUTION.md)
 models/              YuNet + SFace ONNX models (MIT / Apache 2.0)
@@ -132,8 +132,8 @@ curl -F document_image=@sample_docs/01_valid_india_passport.jpg \
 | GET | `/api/logs` | Recent scans + counters (total, cleared, flagged, rejected) |
 | DELETE | `/api/logs` | Reset scan history |
 | GET | `/api/watchlist` | Watchlist entries (alias `/api/blacklist`) |
-| POST | `/api/watchlist` | Add an entry: JSON `{"doc_number", "reason", "alert_level": RED/ORANGE/YELLOW}` → 201 |
-| DELETE | `/api/watchlist/{doc_number}` | Remove an entry (404 if not listed) |
+| POST | `/api/watchlist` | Add an entry: JSON `{"doc_number", "reason", "alert_level": RED/ORANGE/YELLOW}` → 201. Header `X-Watchlist-Password` required (401 if wrong, 503 if no password is set on the server) |
+| DELETE | `/api/watchlist/{doc_number}` | Remove an entry (404 if not listed). Same password header |
 | GET | `/api/report/{scan_id}` | On-demand PDF report (`VeriBorder_Report_<scan_id>.pdf`) of one of the last 60 verifications |
 | GET | `/api/samples` | The twelve test cases and whether their files are ready |
 | GET | `/api/health` | `{"status": "ok"}` wake-up / health probe (`?full=true` adds engine diagnostics) |
@@ -150,8 +150,23 @@ Without the Blueprint: **New → Web Service**, choose this repo, set **Runtime:
 and **Health Check Path** `/api/health`.
 
 Free-tier notes: the service sleeps after 15 minutes idle, and the next visit takes about a minute to wake it.
-SQLite and uploads live on ephemeral disk, so they reset on every redeploy or restart. The webcam needs HTTPS,
+Scan history and uploads live on ephemeral disk, so they reset on every redeploy or restart. The webcam needs HTTPS,
 which `onrender.com` provides.
+
+### Watchlist: password and persistence
+Set these under **Environment** on the Render service:
+
+| Variable | What it does |
+|---|---|
+| `VERIBORDER_WATCHLIST_PASSWORD` | Officer password for adding/removing watchlist entries. If it is not set, editing is locked (the list can still be viewed). |
+| `VERIBORDER_WATCHLIST_DB_URL` | A Postgres URL (`postgresql://...`), for example a free [Neon](https://neon.tech) or Supabase database. The watchlist is stored there and survives every redeploy. Recommended on the free plan. |
+| `VERIBORDER_WATCHLIST_DB` | Alternative for paid plans: a SQLite path on a Render persistent disk, for example `/var/data/watchlist.db` with the disk mounted at `/var/data`. |
+
+With neither storage variable, the watchlist stays in the main SQLite file and resets on redeploy, as before.
+If the Postgres URL is set but unreachable at startup, the app logs a warning and falls back to local SQLite so
+scanning keeps working. `GET /api/watchlist` reports `"storage": "postgres"` or `"sqlite"` so you can check.
+The six demo seed entries are inserted once per store, so a removed entry stays removed. (Removing P89451203
+or C19630417 changes the expected result of samples 10 and 14.)
 
 ## Limits (synthetic demo, not a security system)
 - MRZ check digits only prove the MRZ is internally consistent. A forger who recomputes them passes that layer.
@@ -160,5 +175,5 @@ which `onrender.com` provides.
 - Names, document numbers and watchlist entries are fictional, and the portraits are synthetic.
 - Liveness is measured in the browser from frame motion. It stops a held-up photo, but a determined attacker
   could replay a video or fake the request; real systems use server-side challenge-response or depth sensing.
-- The watchlist API has no login: anyone with the link can add or remove entries, and changes reset on redeploy.
+- Watchlist edits are protected by one shared password, not per-officer accounts, and there is no rate limit on wrong guesses.
 - Any editor-tagged export (including a harmless Lightroom export) is treated as FAKE by design.
