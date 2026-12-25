@@ -276,6 +276,14 @@
 
   wireDropzone(docDrop, docInput, (f) => setDocument(f, f.name));
   wireDropzone(faceDrop, faceInput, (f) => setFace(f, "upload", f.name));
+  // Phones only (see .take-photo in style.css): opens the back camera directly.
+  const docCameraInput = $("doc-camera-input");
+  $("doc-camera").addEventListener("click", () => docCameraInput.click());
+  docCameraInput.addEventListener("change", () => {
+    const file = docCameraInput.files && docCameraInput.files[0];
+    if (file) setDocument(file, file.name);
+    docCameraInput.value = "";
+  });
   $("doc-remove").addEventListener("click", () => { clearDocument(); docDrop.focus(); });
 
   faceRemoveBtn.addEventListener("click", () => {
@@ -1411,25 +1419,6 @@
     requestAnimationFrame(step);
   }
 
-  // Cursor-tracking border spotlight on .spotlight-card
-  document.querySelectorAll(".spotlight-card").forEach((card) => {
-    card.addEventListener("pointermove", (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
-      card.style.setProperty("--my", `${e.clientY - r.top}px`);
-    });
-  });
-
-  // Holographic sheen on the hero specimen document follows the cursor
-  const docCard = $("doc-card");
-  if (docCard) {
-    docCard.addEventListener("pointermove", (e) => {
-      const r = docCard.getBoundingClientRect();
-      docCard.style.setProperty("--hx", `${((e.clientX - r.left) / r.width) * 100}%`);
-      docCard.style.setProperty("--hy", `${((e.clientY - r.top) / r.height) * 100}%`);
-    });
-  }
-
   // Staggered entrances (60 ms per element) on scroll and on every view switch
   document.documentElement.classList.add("js");
   const enterObserver = "IntersectionObserver" in window && !reduceMotion
@@ -1469,25 +1458,8 @@
     requestAnimationFrame(step);
   }
 
-  // 128-D embedding preview: 32 bars from a fixed pseudo-random sequence. The live-frame copy is
-  // the same vector with small noise, which is what a genuine match looks like.
-  document.querySelectorAll(".emb").forEach((box) => {
-    let x = Number(box.dataset.seed || 1) * 9301;
-    const rnd = () => { x = (x * 9301 + 49297) % 233280; return x / 233280; };
-    const jitter = box.dataset.jitter ? 1 : 0;
-    for (let i = 0; i < 32; i++) {
-      const base = 0.18 + rnd() * 0.82;
-      const noise = jitter ? (rnd() - 0.5) * 0.16 : (rnd(), 0);
-      const bar = el("i");
-      bar.style.setProperty("--h", `${Math.round(Math.max(0.06, Math.min(1, base + noise)) * 100)}%`);
-      bar.style.setProperty("--i", String(i));
-      box.append(bar);
-    }
-  });
-
   // MRZ check digit, step by step: ICAO 9303 weights 7-3-1, sum, modulo 10.
   // Genuine birth date 990514 (check digit 2) alternates with a tampered 990914 that keeps the old "2".
-  const mrzBox = document.querySelector('[data-anim="mrz"]');
   const MRZ_CASES = [
     { name: "GENUINE", digits: "990514", printed: "2", edited: -1 },
     { name: "TAMPERED", digits: "990914", printed: "2", edited: 3 },
@@ -1536,80 +1508,144 @@
       if (step >= 13) { mrzCase = (mrzCase + 1) % MRZ_CASES.length; step = 0; mrzRender(mrzCase, 0); }
     }, 420);
   }
-  if (mrzBox) {
-    mrzRender(0, 6);
-    if (!reduceMotion && "IntersectionObserver" in window) {
-      new IntersectionObserver((entries) => {
-        entries.forEach((e) => {
-          mrzVisible = e.isIntersecting;
-          if (mrzVisible && !mrzTimer) mrzLoop();
-        });
-      }, { threshold: 0.3 }).observe(mrzBox);
-    }
-  }
-
-  // Number count-ups start the first time their card is visible
-  if ("IntersectionObserver" in window) {
-    const countObserver = new IntersectionObserver((entries) => {
-      entries.forEach((e) => {
-        if (!e.isIntersecting) return;
-        e.target.querySelectorAll("[data-to]").forEach(countDecimal);
-        countObserver.unobserve(e.target);
+  // Everything a page needs once its markup is in the document. Pages other than the one the visitor
+  // opened arrive as <template> blocks, so this runs again the first time each of them is shown.
+  function wirePage(root) {
+    // Cursor-tracking border spotlight on .spotlight-card
+    root.querySelectorAll(".spotlight-card").forEach((card) => {
+      card.addEventListener("pointermove", (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+        card.style.setProperty("--my", `${e.clientY - r.top}px`);
       });
-    }, { threshold: 0.35 });
-    document.querySelectorAll('[data-anim="quality"], [data-anim="bio"]').forEach((card) => countObserver.observe(card));
-  } else {
-    document.querySelectorAll("[data-to]").forEach(countDecimal);
+    });
+
+    // Holographic sheen on the hero specimen document follows the cursor
+    const docCard = root.querySelector("#doc-card");
+    if (docCard) {
+      docCard.addEventListener("pointermove", (e) => {
+        const r = docCard.getBoundingClientRect();
+        docCard.style.setProperty("--hx", `${((e.clientX - r.left) / r.width) * 100}%`);
+        docCard.style.setProperty("--hy", `${((e.clientY - r.top) / r.height) * 100}%`);
+      });
+    }
+
+    // 128-D embedding preview: 32 bars from a fixed pseudo-random sequence. The live-frame copy is
+    // the same vector with small noise, which is what a genuine match looks like.
+    root.querySelectorAll(".emb").forEach((box) => {
+      let x = Number(box.dataset.seed || 1) * 9301;
+      const rnd = () => { x = (x * 9301 + 49297) % 233280; return x / 233280; };
+      const jitter = box.dataset.jitter ? 1 : 0;
+      for (let i = 0; i < 32; i++) {
+        const base = 0.18 + rnd() * 0.82;
+        const noise = jitter ? (rnd() - 0.5) * 0.16 : (rnd(), 0);
+        const bar = el("i");
+        bar.style.setProperty("--h", `${Math.round(Math.max(0.06, Math.min(1, base + noise)) * 100)}%`);
+        bar.style.setProperty("--i", String(i));
+        box.append(bar);
+      }
+    });
+
+    const mrzBox = root.querySelector('[data-anim="mrz"]');
+    if (mrzBox) {
+      mrzRender(0, 6);
+      if (!reduceMotion && "IntersectionObserver" in window) {
+        new IntersectionObserver((entries) => {
+          entries.forEach((e) => {
+            mrzVisible = e.isIntersecting;
+            if (mrzVisible && !mrzTimer) mrzLoop();
+          });
+        }, { threshold: 0.3 }).observe(mrzBox);
+      }
+    }
+
+    // Number count-ups start the first time their card is visible
+    if ("IntersectionObserver" in window) {
+      const countObserver = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting) return;
+          e.target.querySelectorAll("[data-to]").forEach(countDecimal);
+          countObserver.unobserve(e.target);
+        });
+      }, { threshold: 0.35 });
+      root.querySelectorAll('[data-anim="quality"], [data-anim="bio"]').forEach((card) => countObserver.observe(card));
+    } else {
+      root.querySelectorAll("[data-to]").forEach(countDecimal);
+    }
+
+    // "See How Detection Works": smooth scroll to the showcase on the same page
+    root.querySelectorAll("[data-scroll]").forEach((a) => a.addEventListener("click", (e) => {
+      const target = $(a.dataset.scroll);
+      if (!target) return;
+      e.preventDefault();
+      const top = target.getBoundingClientRect().top + window.scrollY - 72;
+      window.scrollTo({ top, behavior: reduceMotion ? "auto" : "smooth" });
+    }));
+
+    // Source markers (S1, S2...) scroll to their row.
+    root.querySelectorAll("[data-src]").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      const row = $(a.dataset.src);
+      document.querySelectorAll(".is-cited").forEach((n) => n.classList.remove("is-cited"));
+      row.classList.add("is-cited");
+      row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+      row.querySelector("a").focus({ preventScroll: true });
+    }));
+
+    root.querySelectorAll("[data-view]").forEach((a) => a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;      // let "open in new tab" work
+      e.preventDefault();
+      showView(a.dataset.view, true);
+    }));
+    root.querySelectorAll("[data-install]").forEach((b) => b.addEventListener("click", installApp));
   }
 
-  // "See How Detection Works": smooth scroll to the showcase on the same page
-  document.querySelectorAll("[data-scroll]").forEach((a) => a.addEventListener("click", (e) => {
-    const target = $(a.dataset.scroll);
-    if (!target) return;
-    e.preventDefault();
-    const top = target.getBoundingClientRect().top + window.scrollY - 72;
-    window.scrollTo({ top, behavior: reduceMotion ? "auto" : "smooth" });
-  }));
-
-  // ------------------------------------------------------------------ views (Home | Live Scanner | ...)
-  // Show/hide views; each view's [data-enter] elements then rise in with a 60 ms stagger.
-  // The hash keeps the back button working.
-  const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
-                  "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs",
-                  compare: "view-compare" };
+  // ------------------------------------------------------------------ pages (Home | Live Scanner | ...)
+  // Every page has its own address (data-path). Moving between pages swaps views without a reload,
+  // so a scan in progress is not lost; each page's [data-enter] elements then rise in.
+  const VIEWS = {};
+  document.querySelectorAll("div.view").forEach((v) => { VIEWS[v.id.slice(5)] = v; });
+  document.querySelectorAll("template[data-page]").forEach((t) => { VIEWS[t.dataset.page] = t.content.firstElementChild; });
+  const viewAt = (path) => Object.keys(VIEWS).find((k) => VIEWS[k].dataset.path === path) || "home";
+  let currentView = null;
 
   function showView(name, push) {
     const key = VIEWS[name] ? name : "home";
-    for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== key;
-    document.querySelectorAll("[data-view]").forEach((a) => {
-      if (a.classList.contains("nav-link")) {
-        if (a.dataset.view === key) {
-          a.setAttribute("aria-current", "page");
-          const bar = a.parentElement;            // on phones the links scroll sideways: keep the current one in view
-          bar.scrollLeft = a.offsetLeft - bar.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2;
-        }
-        else a.removeAttribute("aria-current");
-      }
+    const view = VIEWS[key];
+    const waiting = document.querySelector(`template[data-page="${key}"]`);
+    if (waiting) {
+      waiting.replaceWith(view);
+      wirePage(view);
+    }
+    for (const [k, v] of Object.entries(VIEWS)) v.hidden = k !== key;
+    document.querySelectorAll(".nav-link, .tab").forEach((a) => {
+      if (a.dataset.view === key) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
     });
+    if ($("more-dialog").open) closeDialog($("more-dialog"));
     if (key !== "scanner") stopCamera();
-    enter($(VIEWS[key]));
-    if (push && location.hash !== `#${key}`) history.pushState(null, "", `#${key}`);
+    currentView = key;
+    document.title = view.dataset.title;
+    enter(view);
+    if (push && location.pathname !== view.dataset.path) history.pushState(null, "", view.dataset.path);
     window.scrollTo(0, 0);
   }
-  document.querySelectorAll("[data-view]").forEach((a) => a.addEventListener("click", (e) => {
-    e.preventDefault();
-    showView(a.dataset.view, true);
-  }));
-  // Source markers (S1, S2...) scroll to their row without changing the view hash.
-  document.querySelectorAll("[data-src]").forEach((a) => a.addEventListener("click", (e) => {
-    e.preventDefault();
-    const row = $(a.dataset.src);
-    document.querySelectorAll(".is-cited").forEach((n) => n.classList.remove("is-cited"));
-    row.classList.add("is-cited");
-    row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
-    row.querySelector("a").focus({ preventScroll: true });
-  }));
-  window.addEventListener("popstate", () => showView(location.hash.slice(1), false));
+  window.addEventListener("popstate", () => {
+    const key = viewAt(location.pathname);
+    if (key !== currentView) showView(key, false);
+  });
+
+  // ------------------------------------------------------------------ install as an app
+  let installPrompt = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+  window.addEventListener("appinstalled", () => { installPrompt = null; });
+  function installApp() {
+    if ($("more-dialog").open) closeDialog($("more-dialog"));
+    if (!installPrompt) { openDialog($("install-dialog")); return; }
+    installPrompt.prompt();
+    installPrompt = null;                       // a prompt can be used once; the browser sends a new one if needed
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => { /* the site works without it */ });
 
   const nav = document.querySelector(".nav");
   const onScroll = () => nav && nav.classList.toggle("is-scrolled", window.scrollY > 8);
@@ -1617,11 +1653,35 @@
   onScroll();
 
   // ------------------------------------------------------------------ start
-  // Silent wake-up ping on DOMContentLoaded: a sleeping Render instance starts while the visitor reads Home.
-  const ping = () => fetch("/api/health", { cache: "no-store" }).catch(() => { /* offline: the scanner will report it */ });
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ping, { once: true });
-  else ping();
-  showView(location.hash.slice(1) || "home", false);
+  // Wake the server while the visitor reads. A free Render instance sleeps when idle, so say so if it is slow.
+  const netbar = $("netbar");
+  let serverReady = false;
+  function netStatus() {
+    if (!navigator.onLine) show(netbar, "No internet. Scans need a connection.");
+    else if (!serverReady) show(netbar, "The free server is waking up. This can take about a minute.");
+    else hide(netbar);
+  }
+  async function ping(attempt) {
+    try {
+      const res = await fetch("/api/health", { cache: "no-store" });
+      serverReady = res.ok && (await res.json()).status === "ok";
+    } catch (_) { serverReady = false; }
+    if (serverReady) netStatus();
+    else if (attempt < 20) setTimeout(() => ping(attempt + 1), 5000);
+    else hide(netbar);                          // stop guessing; the scanner reports a real failure itself
+  }
+  if (!navigator.onLine) netStatus();
+  ping(0);
+  setTimeout(() => { if (!serverReady) netStatus(); }, 3000);
+  window.addEventListener("offline", netStatus);
+  window.addEventListener("online", netStatus);
+
+  wirePage(document);
+  const oldLink = location.hash.slice(1);       // links shared before pages had addresses, such as /#scanner
+  if (location.pathname === "/" && VIEWS[oldLink]) {
+    history.replaceState(null, "", VIEWS[oldLink].dataset.path);
+    showView(oldLink, false);
+  } else showView(viewAt(location.pathname), false);
   setDocMode("passport");
   setPrivacy(true);
   setMode("webcam", false);

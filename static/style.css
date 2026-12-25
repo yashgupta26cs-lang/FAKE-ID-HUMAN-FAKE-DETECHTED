@@ -811,6 +811,56 @@ select:disabled { color: var(--text-muted); cursor: wait; }
   .show-copy { padding: 20px; }
 }
 
+/* ------------------------------------------------------------------ install, privacy, phone app layout */
+.install-band { border-top: 1px solid var(--border-hairline); border-bottom: 1px solid var(--border-hairline); background: var(--bg-surface); margin-bottom: 72px; }
+.install-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 24px; padding-bottom: 24px; }
+.install-inner h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
+.install-inner p { color: var(--text-secondary); }
+.install-inner .btn { flex-shrink: 0; }
+.install-steps { margin: 0; display: grid; gap: 14px; }
+.install-steps dt { font-weight: 600; color: var(--text-primary); }
+.install-steps dd { margin: 0; }
+.modal-small { width: min(440px, calc(100vw - 32px)); }
+.more-list { display: grid; }
+.more-list > * { padding: 16px 20px; font-size: 16px; font-weight: 500; text-align: left; text-decoration: none; color: var(--text-primary); background: none; border: 0; border-top: 1px solid var(--border-hairline); cursor: pointer; }
+.more-list > :first-child { border-top: 0; }
+.footer-links { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.footer-links a, .footer-links .textbtn { font-size: 13.5px; font-weight: 500; color: var(--text-secondary); text-decoration: none; }
+.footer-links a:hover, .footer-links .textbtn:hover { color: var(--text-primary); }
+.policy { padding: 32px; }
+.policy > * { max-width: 72ch; }
+.policy h2 { margin: 28px 0 6px; font-size: 18px; font-weight: 600; }
+.policy h2:first-child { margin-top: 0; }
+.policy ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.take-photo { display: none; margin-top: 10px; }
+.tabbar { display: none; }
+.netbar { position: fixed; z-index: 60; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; font-size: 14px; color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--border-bright); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+
+@media (pointer: coarse) {
+  .take-photo { display: flex; }
+  #doc-drop[hidden] ~ .take-photo { display: none; }
+}
+@media (max-width: 640px) {
+  .nav { padding-top: env(safe-area-inset-top); }
+  .nav-inner { height: 56px; padding-top: 0; }
+  .nav-links { display: none; }
+  body { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+  .tabbar { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding-bottom: env(safe-area-inset-bottom); background: rgba(5, 7, 11, 0.94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--border-bright); }
+  .tab { display: grid; justify-items: center; align-content: center; gap: 4px; height: 61px; padding: 0; font-size: 12px; font-weight: 500; line-height: 1; color: var(--text-secondary); text-decoration: none; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tab svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .tab[aria-current="page"] { color: var(--text-primary); box-shadow: inset 0 2px 0 var(--accent-electric); }
+  .tab:active { background: rgba(255, 255, 255, 0.06); }
+  .tab-main svg { box-sizing: content-box; width: 20px; height: 20px; margin-top: -6px; padding: 5px 12px; color: #fff; background: var(--accent-cobalt); }
+  .netbar { bottom: calc(74px + env(safe-area-inset-bottom)); width: calc(100vw - 32px); }
+  .page-head { padding: 28px 0 24px; }
+  .install-band { margin-bottom: 48px; }
+  .install-inner { flex-direction: column; align-items: stretch; gap: 16px; }
+  .footer-inner { flex-wrap: wrap; }
+  .footer-inner p { flex: 1; }
+  .footer-links { margin-left: 0; flex-basis: 100%; }
+  .policy { padding: 20px 18px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .js [data-enter] { opacity: 1; transform: none; }

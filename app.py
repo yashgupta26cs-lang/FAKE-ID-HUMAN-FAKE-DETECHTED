@@ -10,7 +10,8 @@ Render (free tier) start command:
 
 Endpoints
 ---------
-GET    /               identity verification web app (static/index.html)
+GET    /, /scanner, ... the web app, one address per page (static/index.html, pages.py)
+GET    /robots.txt, /sitemap.xml, /sw.js, /manifest.webmanifest   search engines and phone install
 POST   /api/screen     run the screening pipeline on document_image + live_selfie
                        (form fields: doc_mode=passport|general, privacy_mode=true|false, liveness)
 GET    /api/logs       recent scan history + live terminal metrics
@@ -48,6 +49,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import database
+import pages
 import verifier
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -138,13 +140,6 @@ if _samples_present():
     _samples_state["status"] = "ready"
 else:
     threading.Thread(target=ensure_sample_docs, name="sample-generator", daemon=True).start()
-
-PLACEHOLDER_INDEX = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriBorder AI</title></head>
-<body style="font-family:system-ui;background:#F8FAFC;color:#0F172A;padding:24px">
-<h1>VeriBorder</h1><p>Backend is running. API docs: <a style="color:#0F172A" href="/docs">/docs</a></p>
-</body></html>"""
 
 
 @asynccontextmanager
@@ -288,13 +283,41 @@ def _public_url(path: str) -> str:
 # --------------------------------------------------------------------------- #
 # Routes
 # --------------------------------------------------------------------------- #
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def index():
-    index_path = os.path.join(STATIC_DIR, "index.html")
-    if os.path.exists(index_path):
-        # always revalidate the page so a new deploy's ?v= asset links are picked up
-        return FileResponse(index_path, media_type="text/html", headers={"Cache-Control": "no-cache"})
-    return HTMLResponse(PLACEHOLDER_INDEX)
+def _page(path: str):
+    def handler() -> HTMLResponse:
+        # Always revalidate, so a new deploy's ?v= asset links are picked up. The service worker uses the
+        # X-VeriBorder-Page header to tell our pages from the host's "starting up" page.
+        return HTMLResponse(pages.site().html(path), headers={"Cache-Control": "no-cache", "X-VeriBorder-Page": "1"})
+    return handler
+
+
+for _path in pages.site().pages:
+    app.add_api_route(_path, _page(_path), methods=["GET", "HEAD"], include_in_schema=False)
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def robots() -> Response:
+    return Response(pages.site().robots(), media_type="text/plain")
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+def sitemap() -> Response:
+    return Response(pages.site().sitemap(), media_type="application/xml")
+
+
+@app.api_route("/sw.js", methods=["GET", "HEAD"], include_in_schema=False)
+def service_worker() -> Response:
+    return Response(pages.site().service_worker, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], include_in_schema=False)
+def manifest() -> FileResponse:
+    return FileResponse(os.path.join(STATIC_DIR, "manifest.webmanifest"), media_type="application/manifest+json")
+
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(os.path.join(STATIC_DIR, "icons", "favicon.ico"), media_type="image/x-icon")
 
 
 @app.get("/api/health")
@@ -740,9 +763,20 @@ def report(scan_id: str) -> Response:
                              "Cache-Control": "no-store"})
 
 
+def _public_scan(scan: Dict[str, Any]) -> Dict[str, Any]:
+    """History is open to every visitor, so it must not identify anyone. The random end of the scan id is
+    removed too: with the full id, a stranger could open that scan's PDF report or stored photos."""
+    initials = " ".join(f"{word[0]}." for word in (scan.get("holder_name") or "").split())
+    return {"scan_id": scan["scan_id"][:-8] + "XXXXXXXX", "timestamp": scan["timestamp"],
+            "verdict": scan["verdict"], "trust_score": scan["trust_score"],
+            "doc_number": mask_id_number(scan.get("doc_number")), "holder_name": initials or None,
+            "flags": _anonymous_flags(scan["flags"])}
+
+
 @app.get("/api/logs")
 def logs(limit: int = Query(15, ge=1, le=200)) -> Dict[str, Any]:
-    return {"metrics": database.get_scan_metrics(), "scans": database.get_recent_scans(limit)}
+    return {"metrics": database.get_scan_metrics(),
+            "scans": [_public_scan(s) for s in database.get_recent_scans(limit)]}
 
 
 @app.delete("/api/logs")

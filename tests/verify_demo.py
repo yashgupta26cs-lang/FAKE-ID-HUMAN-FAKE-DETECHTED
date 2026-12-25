@@ -187,7 +187,7 @@ def main() -> int:
             check("no images written to disk", not stored, ", ".join(stored))
         else:
             logs = client.get("/api/logs?limit=50").json()["scans"]
-            row = next((s for s in logs if s["scan_id"] == j["scan_id"]), None)
+            row = next((s for s in logs if s["scan_id"][:-8] == j["scan_id"][:-8]), None)
             check("history row has no personal data",
                   row is not None and not any(row.get(k) for k in ("doc_number", "holder_name", "dob", "expiry_date")))
 

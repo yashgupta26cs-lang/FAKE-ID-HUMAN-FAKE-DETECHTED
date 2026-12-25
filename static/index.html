@@ -2,37 +2,42 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VeriBorder AI — Document Forensics &amp; Biometric Verification</title>
-  <meta name="description" content="Spot forged, tampered and borrowed IDs in seconds: ICAO 9303 MRZ check-digit math, Error Level Analysis pixel forensics, EXIF checks and live face matching with a RAM-only privacy mode.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- page-head -->
   <meta name="theme-color" content="#05070B">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305070B'/%3E%3Cpath d='M8 16.5l5 5L24 10' fill='none' stroke='%233B82F6' stroke-width='3.5'/%3E%3C/svg%3E">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-title" content="VeriBorder">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=21">
+  <link rel="stylesheet" href="/static/style.css?v=22">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
   <header class="nav">
     <div class="container nav-inner">
-      <a class="brand" href="#home" data-view="home" aria-label="VeriBorder AI home">
+      <a class="brand" href="/" data-view="home" aria-label="VeriBorder AI home">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
         <span class="brand-name">VeriBorder <span class="brand-ai">AI</span></span>
       </a>
       <nav class="nav-links" aria-label="Main">
-        <a class="nav-link" href="#home" data-view="home">Home</a>
-        <a class="nav-link" href="#scanner" data-view="scanner">Live Scanner</a>
-        <a class="nav-link" href="#where-used" data-view="where-used">Where It's Used</a>
-        <a class="nav-link" href="#how-it-works" data-view="how-it-works">How It Works</a>
-        <a class="nav-link" href="#uses-refs" data-view="uses-refs">Uses &amp; References</a>
-        <a class="nav-link" href="#compare" data-view="compare">Why VeriBorder</a>
+        <a class="nav-link" href="/" data-view="home">Home</a>
+        <a class="nav-link" href="/scanner" data-view="scanner">Live Scanner</a>
+        <a class="nav-link" href="/where-used" data-view="where-used">Where It's Used</a>
+        <a class="nav-link" href="/how-it-works" data-view="how-it-works">How It Works</a>
+        <a class="nav-link" href="/uses-refs" data-view="uses-refs">Uses &amp; References</a>
+        <a class="nav-link" href="/why-veriborder" data-view="compare">Why VeriBorder</a>
       </nav>
     </div>
   </header>
 
   <!-- ================================= HOME ================================= -->
-  <div class="view" id="view-home">
+  <div class="view" id="view-home" data-path="/"
+       data-title="VeriBorder: Free Fake ID Checker for Passports and Photo IDs"
+       data-description="VeriBorder checks a passport, driving licence or photo ID for signs of forgery and matches it to a live face. Free, no sign-up, with test samples to try.">
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy" data-enter>
@@ -40,7 +45,7 @@
           <h1>Spot Forged, Tampered &amp; Borrowed IDs in <span class="grad">Seconds.</span></h1>
           <p class="lede">Upload a passport, driver's license, or student photo ID alongside a live selfie. VeriBorder AI inspects optical clarity, validates ICAO 9303 MRZ check-digits, runs Error Level Analysis pixel forensics, and verifies facial identity—with zero-retention RAM-only privacy.</p>
           <div class="cta-row">
-            <a class="btn btn-primary btn-lg" href="#scanner" data-view="scanner">Start Live Scan <span class="arrow" aria-hidden="true">→</span></a>
+            <a class="btn btn-primary btn-lg" href="/scanner" data-view="scanner">Start Live Scan <span class="arrow" aria-hidden="true">→</span></a>
             <a class="textlink" href="#showcase" data-scroll="showcase">See How Detection Works <span class="arrow arrow-down" aria-hidden="true">↓</span></a>
           </div>
           <ul class="spec-strip">
@@ -94,6 +99,16 @@
             <li><span class="t-k">Face Match</span><span class="t-v t-badge">98.4%</span></li>
           </ol>
         </div>
+      </div>
+    </section>
+
+    <section class="install-band">
+      <div class="container install-inner" data-enter>
+        <div>
+          <h2>Use it like an app</h2>
+          <p>Add VeriBorder to your home screen. It opens full screen, straight from its own icon.</p>
+        </div>
+        <button type="button" class="btn btn-secondary" data-install>Install App</button>
       </div>
     </section>
 
@@ -279,10 +294,12 @@
         </div>
       </div>
     </section>
-  </div>
+  </div><!-- /view -->
 
   <!-- ============================== LIVE SCANNER ============================= -->
-  <div class="view" id="view-scanner" hidden>
+  <div class="view" id="view-scanner" data-path="/scanner"
+       data-title="ID Scanner: Check a Passport or Photo ID | VeriBorder"
+       data-description="Upload an ID photo and a selfie. VeriBorder checks the code lines, looks for edited pixels, compares the faces and shows the evidence behind its verdict." hidden>
     <section class="page-head">
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">LIVE SCANNER</p>
@@ -336,6 +353,8 @@
                 <p class="dz-sub">or <span class="dz-link">browse files</span></p>
                 <p class="dz-hint" id="doc-drop-hint">JPG, PNG or WEBP · up to 12 MB · phone photos are fine</p>
               </div>
+              <button type="button" class="btn btn-secondary btn-block take-photo" id="doc-camera">Take Photo of ID</button>
+              <input type="file" id="doc-camera-input" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
               <input type="file" id="doc-input" accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff" hidden>
               <figure class="preview" id="doc-preview" hidden>
                 <div class="preview-frame scan-host">
@@ -451,10 +470,12 @@
       <p class="fine-print">Test samples are fictional SPECIMEN documents (issuing state “Utopia”, code UTO) with synthetic faces. With Privacy Shield off, uploads are kept on this server only temporarily to show the result.</p>
     </main>
     </div>
-  </div>
+  </div><!-- /view -->
 
   <!-- ============================ WHERE IT'S USED ============================ -->
-  <div class="view" id="view-where-used" hidden>
+  <div class="view" id="view-where-used" data-path="/where-used"
+       data-title="Where ID Forgery Checks Are Used | VeriBorder"
+       data-description="How airports, banks, hotels, campuses and online exams check IDs: e-Gates, Video-KYC and machine-readable passports, explained by VeriBorder." hidden>
     <section class="page-head">
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">WHERE IT'S USED</p>
@@ -505,10 +526,12 @@
         </div>
       </div>
     </main>
-  </div>
+  </div><!-- /view -->
 
   <!-- ============================== HOW IT WORKS ============================= -->
-  <div class="view" id="view-how-it-works" hidden>
+  <div class="view" id="view-how-it-works" data-path="/how-it-works"
+       data-title="How Fake ID Detection Works, Step by Step | VeriBorder"
+       data-description="The six stages of a VeriBorder scan: image quality, text reading, passport check digits, Error Level Analysis, face matching and the final verdict." hidden>
     <section class="page-head">
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">HOW IT WORKS</p>
@@ -557,10 +580,12 @@
         </dl>
       </div>
     </main>
-  </div>
+  </div><!-- /view -->
 
   <!-- =========================== USES & REFERENCES =========================== -->
-  <div class="view" id="view-uses-refs" hidden>
+  <div class="view" id="view-uses-refs" data-path="/uses-refs"
+       data-title="Uses and Official References | VeriBorder"
+       data-description="What VeriBorder changes at a checkpoint, and the standards it follows, including ICAO Doc 9303 for passports and the RBI rules for Video-KYC." hidden>
     <section class="page-head">
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">USES &amp; REFERENCES</p>
@@ -592,12 +617,14 @@
         </div>
       </div>
     </main>
-  </div>
+  </div><!-- /view -->
 
   <!-- ============================= WHY VERIBORDER ============================ -->
   <!-- Claims about other products come from the pages in the source list, checked in December 2026 (some from copies up to a week old).
        Re-check them before changing a cell. Our own figures come from tests/verify_demo.py. -->
-  <div class="view" id="view-compare" hidden>
+  <div class="view" id="view-compare" data-path="/why-veriborder"
+       data-title="VeriBorder Compared With Paid ID Checkers, and Its Accuracy"
+       data-description="VeriBorder side by side with Stripe Identity, Veriff, Jumio and Entrust, plus its 500-ID accuracy test: what it caught and what it missed." hidden>
     <section class="page-head">
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">WHY VERIBORDER</p>
@@ -665,7 +692,7 @@
 
       <div class="panel ledger-panel" data-enter>
         <h2 class="sec-title">How each fake was caught</h2>
-        <p class="cmp-note">The 10 forged specimens and the checks that raised a critical alert on each one. Six of the ten were caught by more than one check. You can run every one yourself from “Load Test Sample” in the <a href="#scanner" data-view="scanner">Live Scanner</a>.</p>
+        <p class="cmp-note">The 10 forged specimens and the checks that raised a critical alert on each one. Six of the ten were caught by more than one check. You can run every one yourself from “Load Test Sample” in the <a href="/scanner" data-view="scanner">Live Scanner</a>.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Forgery results table, scrolls sideways on small screens">
           <table class="ledger cmp cmp-hits">
             <thead><tr><th scope="col">Fake</th><th scope="col">Number maths</th><th scope="col">Pixel edits</th><th scope="col">Editing software</th><th scope="col">Face</th><th scope="col">Watchlist or expiry</th></tr></thead>
@@ -716,14 +743,82 @@
         </div>
       </div>
     </main>
-  </div>
+  </div><!-- /view -->
+
+  <!-- ============================= PRIVACY POLICY ============================ -->
+  <!-- Every statement here describes what app.py, database.py and app.js really do. Change it when they change. -->
+  <div class="view" id="view-privacy" data-path="/privacy"
+       data-title="Privacy Policy: What Happens to Your ID Photos | VeriBorder"
+       data-description="What VeriBorder does with ID photos, selfies and results, what stays in memory, what is stored if you turn Privacy Shield off, and how to delete it." hidden>
+    <section class="page-head">
+      <div class="container" data-enter>
+        <p class="eyebrow eyebrow-plain">PRIVACY POLICY</p>
+        <h1>What happens to your ID photos</h1>
+        <p class="lede">With Privacy Shield on, which is the default, your images are checked in memory and never saved. Last updated 25 December 2026.</p>
+      </div>
+    </section>
+    <main class="container section-tight">
+      <div class="panel policy" data-enter>
+        <h2>Who runs this site</h2>
+        <p>VeriBorder is a student project by Team D, first-semester CSE at RNSIT. It is a learning demo, not an official identity service. Please use the built-in test samples, or your own ID. Do not upload someone else's ID without their permission.</p>
+
+        <h2>With Privacy Shield on</h2>
+        <ul>
+          <li>Your ID image and selfie are sent to our server, checked in memory and not saved.</li>
+          <li>The text result, which can include the name and dates read from the ID, stays in memory so you can download the PDF report. The ID number in it is masked. Only the last 60 results are kept.</li>
+          <li>A face signature (128 numbers computed from the photo) stays in memory for up to an hour, to spot one face used with two identities.</li>
+          <li>Our database keeps the time, the verdict, the score and which checks raised an alert. It gets no name, ID number, date or face data.</li>
+        </ul>
+
+        <h2>If you turn Privacy Shield off</h2>
+        <ul>
+          <li>Copies of the images, and the name, ID number, nationality, dates and face signature, are stored on the server.</li>
+          <li>They stay until someone presses “Clear history” in Audit History, the server restarts, or newer images push out older ones.</li>
+          <li>Audit History is visible to every visitor. It shows only initials and a masked ID number.</li>
+        </ul>
+
+        <h2>Camera</h2>
+        <p>The camera starts only when you press a camera button. The live video stays in your browser. Only the photo you capture is sent, when you press “Verify Identity”, with the result of the movement check.</p>
+
+        <h2>Watchlist</h2>
+        <p>Anything added to the watchlist can be seen by every visitor. Do not add real people's names or ID numbers.</p>
+
+        <h2>Cookies, ads and tracking</h2>
+        <p>We use no cookies, ads or analytics, and we do not sell your data or use your images to train anything. Your browser may save a copy of the site's own pages so it opens faster. That copy never includes your images or results.</p>
+
+        <h2>Other companies involved</h2>
+        <ul>
+          <li><strong>Render</strong> hosts the server, in the United States. Like any web host, it handles your IP address and the data you send.</li>
+          <li><strong>Google Fonts</strong> supplies the lettering, so Google receives your IP address when the page loads.</li>
+        </ul>
+
+        <h2>Deleting data and asking questions</h2>
+        <p>Open <a href="/scanner" data-view="scanner">Live Scanner</a>, choose Audit History and press “Clear history” to delete every stored scan and image. This does not clear results held in memory, which go as newer scans replace them or when the server restarts. For questions, open an issue on our <a href="https://github.com/yashgupta26cs-lang/FAKE-ID-HUMAN-FAKE-DETECHTED/issues" target="_blank" rel="noopener">GitHub page</a>. Issues are public, so never attach an ID photo or number there.</p>
+      </div>
+    </main>
+  </div><!-- /view -->
 
   <footer class="footer">
     <div class="container footer-inner">
       <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
       <p>VeriBorder AI — Built by Team D | 1st Semester CSE, RNSIT (Problem Statement P29)</p>
+      <nav class="footer-links" aria-label="Footer">
+        <button type="button" class="textbtn" data-install>Install App</button>
+        <a href="/privacy" data-view="privacy">Privacy Policy</a>
+        <a href="https://github.com/yashgupta26cs-lang/FAKE-ID-HUMAN-FAKE-DETECHTED" target="_blank" rel="noopener">Source Code</a>
+      </nav>
     </div>
   </footer>
+
+  <!-- ============================ PHONE NAVIGATION ============================ -->
+  <nav class="tabbar" aria-label="App">
+    <a class="tab" href="/" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-6v-6h-4v6H4z"/></svg>Home</a>
+    <a class="tab" href="/how-it-works" data-view="how-it-works"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v5H5zM5 15h14v5H5zM12 9v6"/></svg>How</a>
+    <a class="tab tab-main" href="/scanner" data-view="scanner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M4 12h16"/></svg>Scan</a>
+    <a class="tab" href="/why-veriborder" data-view="compare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Results</a>
+    <button type="button" class="tab" data-open="more-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>More</button>
+  </nav>
+  <p class="netbar" id="netbar" role="status" hidden></p>
 
   <!-- ================================= MODALS ================================= -->
   <dialog class="modal light" id="watchlist-dialog" aria-labelledby="watchlist-title">
@@ -759,6 +854,34 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=21" defer></script>
+  <dialog class="modal light modal-small" id="more-dialog" aria-labelledby="more-title">
+    <div class="modal-head">
+      <h2 id="more-title">More</h2>
+      <button type="button" class="iconbtn" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <nav class="more-list" aria-label="More pages">
+      <a href="/where-used" data-view="where-used">Where It's Used</a>
+      <a href="/uses-refs" data-view="uses-refs">Uses &amp; References</a>
+      <a href="/privacy" data-view="privacy">Privacy Policy</a>
+      <button type="button" data-install>Install App</button>
+    </nav>
+  </dialog>
+
+  <dialog class="modal light modal-small" id="install-dialog" aria-labelledby="install-title">
+    <div class="modal-head">
+      <h2 id="install-title">Install VeriBorder</h2>
+      <button type="button" class="iconbtn" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-sub">Installing puts a VeriBorder icon on your device and opens it full screen. It is still this website, so scans need the internet.</p>
+      <dl class="install-steps">
+        <div><dt>Android (Chrome)</dt><dd>Open the ⋮ menu, then tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.</dd></div>
+        <div><dt>iPhone or iPad (Safari)</dt><dd>Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</dd></div>
+        <div><dt>Computer (Chrome or Edge)</dt><dd>Click the install icon at the right end of the address bar.</dd></div>
+      </dl>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js?v=22" defer></script>
 </body>
 </html>

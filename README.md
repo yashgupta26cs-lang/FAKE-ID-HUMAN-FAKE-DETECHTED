@@ -59,6 +59,7 @@ models/              YuNet + SFace ONNX models (MIT / Apache 2.0)
 static/              index.html, style.css, app.js (web app, no build step)
 tests/               verify_demo.py (end-to-end checks) + general_id_specimen.py (synthetic no-MRZ ID)
 Dockerfile           python:3.10-slim + Tesseract, serves on port 10000
+pages.py             Page addresses, titles, sitemap, service worker
 render.yaml          Render Blueprint (Docker web service, free plan)
 ```
 
@@ -153,6 +154,19 @@ and **Health Check Path** `/api/health`.
 Free-tier notes: the service sleeps after 15 minutes idle, and the next visit takes about a minute to wake it.
 SQLite and uploads live on ephemeral disk, so they reset on every redeploy or restart. The webcam needs HTTPS,
 which `onrender.com` provides.
+
+## Page addresses, search and phone install
+- Every page has its own address: `/`, `/scanner`, `/where-used`, `/how-it-works`, `/uses-refs`, `/why-veriborder`, `/privacy`.
+  They all come from `static/index.html`. `pages.py` gives each one its title and description (from the `data-*`
+  attributes on its `<div class="view">`), and builds `/robots.txt` and `/sitemap.xml`.
+- **Google Search Console:** choose "URL prefix", then the "HTML tag" method. Put only the `content` code in the
+  Render environment variable `VERIBORDER_GOOGLE_VERIFICATION`, redeploy, press Verify, then submit `sitemap.xml`.
+- **Own domain:** set `VERIBORDER_SITE_URL` (for example `https://www.example.com`).
+- **Install:** `static/manifest.webmanifest` and `static/sw.js` make the site installable. The service worker saves
+  only the site's own pages, styles and icons, never uploads, results, history or the watchlist.
+- When you change `style.css`, `app.js` or a page, raise `?v=` in `index.html`; the service worker uses the same number.
+- Audit History is public, so `/api/logs` returns initials, a masked ID number and a shortened scan id.
+- Tests: `python tests/verify_site.py`. Set `OMP_THREAD_LIMIT=1` when running tests outside Docker.
 
 ## Limits (synthetic demo, not a security system)
 - MRZ check digits only prove the MRZ is internally consistent. A forger who recomputes them passes that layer.
