@@ -37,6 +37,9 @@ from mrz.checker.td3 import TD3CodeChecker
 from mrz.checker.mrva import MRVACodeChecker
 from PIL import Image, ImageOps, JpegImagePlugin
 
+import mrz_reader
+import page_checks
+
 # --------------------------------------------------------------------------- #
 # Global configuration
 # --------------------------------------------------------------------------- #
@@ -61,7 +64,7 @@ ELA_CRITICAL_CLUSTER_BLOCKS = 24     # a single splice this large (>= 6144 px^2)
 ELA_PROFILES = {
     "document": {"z": ELA_Z_THRESHOLD, "min_cluster": ELA_MIN_CLUSTER_BLOCKS,
                  "critical_cluster": ELA_CRITICAL_CLUSTER_BLOCKS, "tamper_percent": ELA_TAMPER_PERCENT,
-                 "abs_floor": ELA_ABS_FLOOR, "glare_mask": False},
+                 "abs_floor": ELA_ABS_FLOOR, "glare_mask": True},
     "camera": {"z": 6.0, "min_cluster": 20, "critical_cluster": 60, "tamper_percent": 1.0,
                "abs_floor": 0.6, "glare_mask": True},
 }
@@ -100,10 +103,12 @@ for _name in (
             _FACE_CASCADES.append(_clf)
 
 _YUNET = None
+_YUNET_GHOST = None            # own copy for the ghost-portrait search, which changes its settings
 _SFACE = None
 try:
     if os.path.isfile(SFACE_MODEL) and os.path.isfile(YUNET_MODEL):
         _YUNET = cv2.FaceDetectorYN.create(YUNET_MODEL, "", (320, 320), 0.6, 0.3, 5000)
+        _YUNET_GHOST = cv2.FaceDetectorYN.create(YUNET_MODEL, "", (320, 320), 0.6, 0.3, 5000)
         _SFACE = cv2.FaceRecognizerSF.create(SFACE_MODEL, "")
 except (cv2.error, AttributeError) as _exc:  # older OpenCV or unreadable model -> Haar/LBP fallback
     _YUNET = _SFACE = None
@@ -197,6 +202,16 @@ def _order_corners(pts: np.ndarray) -> np.ndarray:
     return np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], dtype=np.float32)
 
 
+def _on_border(quad: np.ndarray, shape: Tuple[int, ...]) -> bool:
+    """True when two or more corners lie on the edge of the picture and the outline still leaves a
+    good part of the picture out, i.e. a shadow boundary cuts through a page that fills the frame."""
+    h, w = shape[:2]
+    pts = quad.reshape(4, 2)
+    m = 0.015 * max(h, w)
+    touching = sum(bool(x < m or y < m or x > w - 1 - m or y > h - 1 - m) for x, y in pts)
+    return touching >= 2 and cv2.contourArea(pts.astype(np.float32)) < 0.97 * h * w
+
+
 def _find_document_quad(bgr: np.ndarray) -> Tuple[Optional[np.ndarray], float, str]:
     """Largest convex 4-corner outline in the photo. Returns (quad, area ratio, note).
     note is 'fills-frame' when only the image border itself was found and 'multiple'
@@ -212,6 +227,7 @@ def _find_document_quad(bgr: np.ndarray) -> Tuple[Optional[np.ndarray], float, s
     _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     edges = cv2.dilate(cv2.Canny(gray, 40, 130), np.ones((3, 3), np.uint8), iterations=2)
     found: List[Tuple[float, np.ndarray, str, Tuple[float, float]]] = []
+    shadow = 0.0
     for name, mask in (("canny", edges), ("otsu", otsu)):
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for c in sorted(contours, key=cv2.contourArea, reverse=True)[:6]:
@@ -226,15 +242,23 @@ def _find_document_quad(bgr: np.ndarray) -> Tuple[Optional[np.ndarray], float, s
                 if len(approx) == 4 and cv2.isContourConvex(approx):
                     quad = approx
                     break
+            if quad is not None and name == "otsu" and _on_border(quad, small.shape):
+                shadow = max(shadow, ratio)   # bright part of an unevenly lit scan, not a document edge
+                continue
             if quad is None:
                 rect = cv2.minAreaRect(c)
                 box_area = rect[1][0] * rect[1][1]
                 if box_area <= 0 or area / box_area < 0.88:     # not rectangular enough
                     continue
                 quad = cv2.boxPoints(rect).reshape(4, 1, 2)
+                if name == "otsu" and _on_border(quad, small.shape):
+                    shadow = max(shadow, ratio)
+                    continue
             m = cv2.moments(c)
             centre = (m["m10"] / max(m["m00"], 1e-6), m["m01"] / max(m["m00"], 1e-6))
             found.append((ratio, quad.astype(np.float32) / scale, name, centre))
+    if shadow > max([f[0] for f in found if f[0] <= 0.97], default=0.0):
+        return np.float32([[[0, 0]], [[w - 1, 0]], [[w - 1, h - 1]], [[0, h - 1]]]), 1.0, "fills-frame"
     if not found:
         return None, 0.0, "none"
     inner = [f for f in found if f[0] <= 0.97]
@@ -268,7 +292,8 @@ def auto_align_document(image_path: ImageSource, output_path: Optional[str] = No
     work = downscale_long_side(bgr, MAX_WORK_SIDE)
     info: Dict[str, Any] = {"applied": False, "reason": "", "coverage": None, "corners": None,
                             "skew_degrees": None, "output_size": [work.shape[1], work.shape[0]],
-                            "path": image_path if isinstance(image_path, str) else None, "image": work}
+                            "path": image_path if isinstance(image_path, str) else None, "image": work,
+                            "image_full": bgr}
     quad, ratio, method = _find_document_quad(bgr)
     info["coverage"] = round(ratio, 3) if quad is not None else None
     if quad is None:
@@ -289,6 +314,7 @@ def auto_align_document(image_path: ImageSource, output_path: Optional[str] = No
     dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], dtype=np.float32)
     matrix = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], dtype=np.float32), dst)
     warped = cv2.warpPerspective(bgr, matrix, (out_w, out_h), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+    info["image_full"] = warped          # MRZ, printed dates and ghost portrait need the fine detail
     warped = downscale_long_side(warped, MAX_WORK_SIDE)
     out_h, out_w = warped.shape[:2]
     skew = float(np.degrees(np.arctan2(tr[1] - tl[1], tr[0] - tl[0])))
@@ -311,6 +337,8 @@ QUALITY_FACE_BLUR_MIN = 12.0         # Laplacian variance of the face crop below
 QUALITY_WHOLE_BLUR_MIN = 4.0         # selfie with no detectable face: whole frame at 1000 px
 QUALITY_DOC_MOTION_MIN = 15.0        # weakest directional 2nd derivative variance (sharp pages 370+, 12 px smear ~15)
 QUALITY_DARK_MAX = 45.0              # mean grey level below this = too dark
+QUALITY_FACE_DARK_MAX = 32.0         # same for a selfie, measured on the face itself: hair, skin tone and a
+                                     # dark room must not fail a face the matcher can still read
 QUALITY_BRIGHT_MIN = 235.0           # mean grey level above this = overexposed / glare
 
 
@@ -335,7 +363,7 @@ def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, An
     """
     bgr = _load_bgr(image_path)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    brightness = float(gray.mean())
+    brightness, dark_max = float(gray.mean()), QUALITY_DARK_MAX
     region = "page"
     if kind == "face":
         box = None
@@ -357,6 +385,7 @@ def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, An
         if box is not None:
             x, y, fw, fh = box
             sharp_src = _resize_long_side(gray[y:y + fh, x:x + fw], 256)
+            brightness, dark_max = float(gray[y:y + fh, x:x + fw].mean()), QUALITY_FACE_DARK_MAX
             blur_min, region = QUALITY_FACE_BLUR_MIN, "face"
         else:
             sharp_src = _resize_long_side(gray, 1000)
@@ -372,7 +401,7 @@ def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, An
         directional = float(min(cv2.Sobel(sharp_src, cv2.CV_64F, 2, 0, ksize=1).var(),
                                 cv2.Sobel(sharp_src, cv2.CV_64F, 0, 2, ksize=1).var()))
 
-    too_dark = brightness < QUALITY_DARK_MAX
+    too_dark = brightness < dark_max
     too_bright = brightness > QUALITY_BRIGHT_MIN
     motion = directional is not None and directional < QUALITY_DOC_MOTION_MIN
     # A dim photo has low contrast, which also lowers the edge variance; report the
@@ -398,7 +427,7 @@ def check_image_quality(image_path: str, kind: str = "document") -> Dict[str, An
         "sharpness_region": region,
         "directional_sharpness": round(directional, 1) if directional is not None else None,
         "brightness": round(brightness, 1),
-        "brightness_range": [QUALITY_DARK_MAX, QUALITY_BRIGHT_MIN],
+        "brightness_range": [dark_max, QUALITY_BRIGHT_MIN],
     }
 
 
@@ -1308,6 +1337,10 @@ def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
         m = re.search(r"(?<![A-Z0-9])([A-Z0-9]{5}[0-9OI]{6}[A-Z0-9]{2}9[0-9A-Z])(?![A-Z0-9])", up)
         number = m.group(1) if m else None
     number = _normalise_dl_number(number) if number else None
+    if number and len(number) == 16:   # OCR printed one glyph twice: the check digit shows which one
+        shorter = {_normalise_dl_number(number[:i] + number[i + 1:]) for i in range(16)}
+        shorter = [n for n in shorter if re.fullmatch(r"[A-Z9]{5}\d{6}[A-Z9]{2}9\d", n) and icao_check_digit(n[:14]) == n[14]]
+        number = shorter[0] if len(shorter) == 1 else number
     categories = fields.get("9")
     if not expiry:   # OCR sometimes drops the "b"; the later of the two 4x dates is the expiry
         dates = sorted(d for d in (_dl_date(v) for k, v in fields.items() if k.startswith("4")) if d)
@@ -1326,7 +1359,10 @@ def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
         if surname and given and dob and sex:
             expected = licence_number_body(surname, given, dob, sex)
             details["licence_holder_encoding"] = {"field": body, "found": body, "expected": expected,
-                                                  "valid": body == expected}
+                                                  "valid": body == expected or (
+                                                      # "JO MEERA" read as "JOMEERA": the second initial is unknown
+                                                      " " not in given and body[12] in given[1:]
+                                                      and body[:12] + "9" + body[13:] == expected)}
     valid = bool(details) and all(v["valid"] for v in details.values())
     return {
         "doc_number": number, "surname": surname, "given_names": given,
@@ -1337,13 +1373,17 @@ def parse_driving_licence(text: str) -> Optional[Dict[str, Any]]:
     }
 
 
-def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
+def extract_and_verify_mrz(image_path: ImageSource, full: Optional[np.ndarray] = None) -> Dict[str, Any]:
     """
     OCR the Machine Readable Zone and verify every ICAO 9303 check digit.
 
     Returns parsed identity fields plus checksum results. A DOB/expiry/number
     edit that does not recompute the check digits raises
     'FORGERY ALERT: MRZ Checksum Mismatch'.
+
+    ``full`` is the straightened page at full detail. mrz_reader reads it line by line, several
+    times if needed, and says whether a failed check digit was confirmed. A failure that was not
+    confirmed sets ``mrz_unreadable``: the officer is asked for a better photo, no forgery is claimed.
     """
     bgr = _load_bgr(image_path)
     h, w = bgr.shape[:2]
@@ -1356,11 +1396,21 @@ def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
         "parser": None, "ocr_ok": False, "raw_text": "",
     }
 
-    # Pass 1: the MRZ lives in the bottom band of a TD3 data page
-    band = bgr[int(h * 0.62):, :]
-    text = ""
+    read = None
     try:
-        text = pytesseract.image_to_string(_preprocess_for_ocr(band), config=TESSERACT_MRZ_CONFIG)
+        read = mrz_reader.read_mrz(full if full is not None else bgr)
+        out["ocr_ok"] = True
+    except pytesseract.TesseractNotFoundError:
+        out["ocr_error"] = "Tesseract binary not installed on server"
+        return out
+    except Exception as exc:  # noqa: BLE001 - fall back to the whole-band read below
+        out["ocr_error"] = f"MRZ line reader failed: {exc}"
+
+    # Fallback when no MRZ lines were located: read the bottom band of the page in one go
+    band = bgr[int(h * 0.62):, :]
+    text = "\n".join(read["lines"]) if read else ""
+    try:
+        text = text or pytesseract.image_to_string(_preprocess_for_ocr(band), config=TESSERACT_MRZ_CONFIG)
         out["ocr_ok"] = True
     except pytesseract.TesseractNotFoundError:
         out["ocr_error"] = "Tesseract binary not installed on server"
@@ -1368,13 +1418,14 @@ def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - OCR engine failures must not crash the scan
         out["ocr_error"] = f"OCR failure: {exc}"
 
-    lines = _find_td3_lines(text)
+    td1_read = tuple(read["lines"]) if read and read["kind"] == "TD1" else None
+    lines = tuple(read["lines"]) if read and not td1_read else (None if read else _find_td3_lines(text))
     # Fast path: one Tesseract pass (--oem 1 --psm 6) over the MRZ band. Only when that read
     # leaves an ICAO check digit unconfirmed is line 2 re-read once at the MRZ's fixed glyph
     # pitch (OCR-B is monospaced: 44 cells), which fixes the LSTM's habit of dropping a glyph
     # inside runs such as '090<<<'. A forged digit fails in every read, because the printed
     # digit itself is wrong, so the retry can never turn a forgery into a pass.
-    if out["ocr_ok"] and lines is not None and _mrz_check_score(*lines) < _mrz_check_total(lines[0]):
+    if not read and out["ocr_ok"] and lines is not None and _mrz_check_score(*lines) < _mrz_check_total(lines[0]):
         best_score = _mrz_check_score(*lines)
         for variant in _mrz_band_variants(bgr)[:2]:
             l2c = _mrz_cell_line2(variant, lines[1])
@@ -1393,7 +1444,7 @@ def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
             if cand is not None:
                 lines, text = cand, t2
     full_text = ""
-    if lines is None and _find_td1_lines(text) is None:
+    if lines is None and not td1_read and _find_td1_lines(text) is None:
         # Pass 2: whole document (driving licence numbered fields / non-MRZ regex parser)
         try:
             full_text = pytesseract.image_to_string(_preprocess_for_ocr(bgr, 2000), config=TESSERACT_TEXT_CONFIG)
@@ -1480,8 +1531,8 @@ def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
             out["checksum_errors"].append("invalid expiry date")
     else:
         # A driving licence has no MRZ, so skip the costly multi-pass TD1 read when the page says so
-        dl = parse_driving_licence(full_text or text)
-        td1 = _read_td1(bgr, [text, full_text]) if out["ocr_ok"] and not dl else None
+        dl = parse_driving_licence(full_text or text) if not td1_read else None
+        td1 = td1_read or _read_td1(bgr, [text, full_text]) if out["ocr_ok"] and not dl else None
         if td1:
             _apply_td1(out, *td1)
         elif dl:
@@ -1500,6 +1551,23 @@ def extract_and_verify_mrz(image_path: ImageSource) -> Dict[str, Any]:
             out["parser"] = "GENERAL-ID-OCR (no MRZ found)"
             out["mrz_found"] = False
             out["fields_found"] = [k for k in ("surname", "dob", "doc_number", "expiry_date") if out.get(k)]
+            # Passports and visas always carry an MRZ, so a page that says it is one needs a new photo
+            out["mrz_missing"] = bool(re.search(r"PASS\s?PORT|PASSEPORT|\bVISA\b", (full_text or text).upper()))
+
+    if out["mrz_found"] and out["checksum_valid"] is False and (read is None or read["status"] == "unreadable"):
+        # Not confirmed by independent reads: keep only the fields whose own check digit holds
+        details = out["checksum_details"]
+        out.update(mrz_unreadable=True, checksum_valid=None, forgery_alert=None, checksum_errors=[])
+        for check, field in (("document_number", "doc_number"), ("date_of_birth", "dob"), ("expiry_date", "expiry_date")):
+            if not (details.get(check) or {}).get("valid"):
+                out[field] = None
+    elif read is not None and out["checksum_valid"] is False and read["status"] == "valid":
+        out.update(mrz_unreadable=True, checksum_valid=None, forgery_alert=None, checksum_errors=[])
+    if out["checksum_valid"] and full is not None:
+        try:
+            out["printed_dates"] = page_checks.check_printed_dates(full, out)
+        except Exception as exc:  # noqa: BLE001 - an extra check must never break a scan
+            out["printed_dates"] = {"checked": [], "mismatches": [], "error": str(exc)}
 
     if out["expiry_date"]:
         exp_d = date.fromisoformat(out["expiry_date"])
@@ -1971,6 +2039,23 @@ def _flag(code: str, severity: str, title: str, detail: str, penalty: int, layer
             "penalty": int(penalty), "layer": layer}
 
 
+def check_portrait(alignment: Dict[str, Any], bio: Dict[str, Any], uploaded: np.ndarray) -> Dict[str, Any]:
+    """Was the photo on the document replaced? Compares it with the ghost portrait and with the
+    grain of the page (see page_checks). Needs the face box found by the biometric layer."""
+    out: Dict[str, Any] = {"ghost": {"found": False}, "noise": {"checked": False}}
+    face = bio.get("document_face") or {}
+    page, small = alignment.get("image_full"), alignment.get("image")
+    if not face.get("detected") or bio.get("engine") != "sface" or page is None or small is None:
+        return out
+    scale = page.shape[1] / float(small.shape[1])
+    box = [v * scale for v in face["box"]]
+    out["ghost"] = page_checks.check_ghost_portrait(page, box, _YUNET_GHOST, _SFACE)
+    if not alignment.get("applied"):             # straightening smooths the grain away
+        out["noise"] = page_checks.check_photo_noise(uploaded, box)
+        out["patch"] = page_checks.find_pasted_patch(uploaded, box)
+    return out
+
+
 def compute_risk_verdict(
     ela: Dict[str, Any],
     mrz: Dict[str, Any],
@@ -1980,6 +2065,7 @@ def compute_risk_verdict(
     metadata: Optional[Dict[str, Any]] = None,
     liveness: Optional[Dict[str, Any]] = None,
     doc_mode: str = "passport",
+    portrait: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     doc_mode "passport": full ICAO 9303 rules (MRZ check digits, expiry = CRITICAL).
@@ -2061,6 +2147,10 @@ def compute_risk_verdict(
                                "The printed ID number could not be read; authenticity was judged on image quality, "
                                "tamper forensics, face match and watchlist.", 5, "MRZ"))
     elif mrz.get("mrz_found"):
+        if mrz.get("mrz_unreadable"):
+            flags.append(_flag("MRZ_UNREADABLE", "HIGH", "Machine-readable zone not readable",
+                               "Several reads of the two or three code lines did not agree, so their check digits "
+                               "could not be verified. Take a sharper, straighter photo.", 30, "MRZ"))
         if mrz.get("checksum_valid") is False:
             flags.append(_flag("MRZ_CHECKSUM_FAILURE", "CRITICAL", "MRZ CHECKSUM FAILURE",
                                mrz.get("forgery_alert") or "FORGERY ALERT: MRZ Checksum Mismatch", 45, "MRZ"))
@@ -2070,6 +2160,39 @@ def compute_risk_verdict(
             flags.append(_flag("NO_MRZ", "MEDIUM", "Licence number not verifiable",
                                "The licence number could not be read in full, so its check digit was not verified.",
                                15, "MRZ"))
+
+    if mrz.get("mrz_missing") and doc_mode != "general":
+        flags.append(_flag("MRZ_MISSING", "HIGH", "Machine-readable zone not found",
+                           "Every passport and visa has code lines at the bottom of the page; none could be read here. "
+                           "Take a photo of the whole page.", 30, "MRZ"))
+    for m in (mrz.get("printed_dates") or {}).get("mismatches", []):
+        flags.append(_flag("PRINTED_DATE_MISMATCH", "CRITICAL", "PRINTED DATE DOES NOT MATCH MRZ",
+                           f"The {m['title']} is printed as {m['printed']}, but the machine-readable zone says "
+                           f"{m['mrz']}.", 45, "MRZ"))
+
+    ghost, noise = (portrait or {}).get("ghost") or {}, (portrait or {}).get("noise") or {}
+    if ghost.get("status") == "MISMATCH":
+        flags.append(_flag("GHOST_PORTRAIT_MISMATCH", "CRITICAL", "PHOTO SUBSTITUTION",
+                           "The main photo and the small ghost portrait on the same page show different faces "
+                           f"(similarity {ghost.get('similarity')}).", 50, "BIOMETRIC"))
+    elif ghost.get("status") == "DOUBT":
+        flags.append(_flag("GHOST_PORTRAIT_DOUBT", "HIGH", "Ghost portrait unclear",
+                           "The small ghost portrait does not clearly show the same face as the main photo "
+                           f"(similarity {ghost.get('similarity')}).", 30, "BIOMETRIC"))
+    if noise.get("status") in ("MISMATCH", "DOUBT"):
+        sure = noise["status"] == "MISMATCH"
+        flags.append(_flag("PHOTO_NOISE_MISMATCH", "CRITICAL" if sure else "HIGH",
+                           "PHOTO PASTED IN" if sure else "Photo grain differs from the page",
+                           f"The photo has {noise.get('ratio')} times the grain of the paper around it; "
+                           "one scan has one level of grain.", 40 if sure else 30, "ELA"))
+
+    patch = (portrait or {}).get("patch") or {}
+    if patch.get("status") in ("MISMATCH", "DOUBT"):
+        sure = patch["status"] == "MISMATCH"
+        flags.append(_flag("PASTED_PATCH", "CRITICAL" if sure else "HIGH",
+                           "AREA PASTED IN FROM ANOTHER PICTURE" if sure else "Grain differs in one area",
+                           f"One area of the page ({100 * patch.get('page_share', 0):.1f}% of it) has "
+                           f"{patch.get('ratio')} times the grain of the paper around it.", 40 if sure else 30, "ELA"))
 
     if mrz.get("is_expired") and general:
         flags.append(_flag("EXPIRED_ID", "HIGH", "ID card past its validity date",
@@ -2102,7 +2225,7 @@ def compute_risk_verdict(
                            f"threshold {bio.get('threshold')}).", 50, "BIOMETRIC"))
     elif status == "INCONCLUSIVE":
         flags.append(_flag("BIOMETRIC_INCONCLUSIVE", "MEDIUM", "Biometric match inconclusive",
-                           f"Similarity {bio.get('similarity')} is below the auto-clear threshold.", 20, "BIOMETRIC"))
+                           f"Similarity {bio.get('similarity')} is below the auto-clear threshold.", 30, "BIOMETRIC"))
     if not bio.get("document_face", {}).get("detected", True):
         flags.append(_flag("DOC_FACE_FALLBACK", "LOW", "Portrait not auto-detected",
                            "Used ICAO portrait-zone fallback crop.", 5, "BIOMETRIC"))
