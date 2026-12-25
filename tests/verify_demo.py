@@ -165,6 +165,15 @@ def main() -> int:
               not any((j.get("media") or {}).values()) and all((j.get("proof") or {}).get(k)
                                                                for k in ("document", "ela", "document_face", "selfie_face")))
         if db_path:
+            rolled = []
+            original = tempfile.SpooledTemporaryFile.rollover
+            tempfile.SpooledTemporaryFile.rollover = lambda f: (rolled.append(1), original(f))[1]
+            try:      # padding after the JPEG end marker makes a 5 MB upload, like a phone photo
+                r, _ = screen(client, doc + bytes(5 * 1024 * 1024), selfie, mode="general", privacy=True)
+            finally:
+                tempfile.SpooledTemporaryFile.rollover = original
+            check("5 MB upload never touches the disk", r.status_code == 200 and not rolled,
+                  f"HTTP {r.status_code}, {len(rolled)} temporary files")
             con = sqlite3.connect(db_path)
             row = con.execute("SELECT doc_number, holder_name, nationality, dob, expiry_date, face_signature_json, "
                               "flags_json FROM scan_history WHERE scan_id = ?", (j["scan_id"],)).fetchone()
