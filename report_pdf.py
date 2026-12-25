@@ -164,7 +164,10 @@ def _reasons(payload: Dict[str, Any]) -> List[Tuple[str, str]]:
     if mrz.get("mrz_found") and mrz.get("checksum_valid") and not doc.get("is_expired"):
         out.append(("PASS", "Every check digit in the machine-readable zone is valid"
                     + (f"; the document is in date until {_date(doc.get('expiry_date'))}." if doc.get("expiry_date") else ".")))
-    if not ela.get("tampered") and not ela.get("error"):
+    pasted = {"GHOST_PORTRAIT_MISMATCH", "GHOST_PORTRAIT_DOUBT", "PHOTO_NOISE_MISMATCH", "PASTED_PATCH",
+              "PRINTED_DATE_MISMATCH"}
+    if not ela.get("tampered") and not ela.get("error") and not any(f.get("code") in pasted
+                                                                    for f in payload.get("flags") or []):
         out.append(("PASS", "No signs of digital editing were found in the document image."))
     if not watch.get("hit") and doc.get("doc_number"):
         out.append(("PASS", "The document number is not on the watchlist."))
@@ -308,7 +311,9 @@ def build_report(payload: Dict[str, Any]) -> bytes:
     meta_text = " · ".join(meta_bits)
     watch, multi = layers.get("watchlist") or {}, layers.get("multiple_identity") or {}
     checks = mrz.get("checksum_details") or {}
-    if not mrz.get("mrz_found"):
+    if mrz.get("mrz_unreadable"):
+        mrz_text = f"{mrz.get('mrz_type') or 'MRZ'}: found but not readable, new photo needed"
+    elif not mrz.get("mrz_found"):
         mrz_text = "No machine-readable zone found"
     else:
         bad = [k.replace("_", " ") for k, v in checks.items() if not v.get("valid")]

@@ -148,9 +148,11 @@ def check_ghost_portrait(page: np.ndarray, face_box, detector, recognizer) -> Di
 
 
 def _compare_ghost(page: np.ndarray, face_box, detector, recognizer) -> Dict[str, Any]:
-    H, W = page.shape[:2]
-    x, y, w, h = (int(v) for v in face_box)
-    gray = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+    full = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+    # Search on a 1000 px copy: the detector needs about 250 MB for a 2000 px page, and the server has 512
+    s = min(1.0, 1000.0 / max(full.shape))
+    gray = cv2.resize(full, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else full
+    x, y, w, h = (int(v * s) for v in face_box)
     rest = gray.copy()                                      # hide the main photo, then look for another face
     rest[max(0, y - h // 2):y + int(1.6 * h), max(0, x - w // 2):x + int(1.5 * w)] = int(np.median(gray))
 
@@ -161,15 +163,15 @@ def _compare_ghost(page: np.ndarray, face_box, detector, recognizer) -> Dict[str
         return [] if found is None else list(found)
 
     ghosts: List[np.ndarray] = []
-    for clip, blur in ((6, 1.5), (12, 2.5)):                # lift the faded print, more strongly if needed
+    for clip, blur in ((6, 0.8), (12, 1.4)):                # lift the faded print, more strongly if needed
         lifted = cv2.createCLAHE(clip, (12, 12)).apply(cv2.GaussianBlur(rest, (0, 0), blur))
         ghosts = [f for f in faces(cv2.cvtColor(lifted, cv2.COLOR_GRAY2BGR), 0.7) if 0.2 < f[2] / max(w, 1) < 0.6]
         if ghosts:
             break
     if not ghosts:
         return {"found": False}
-    ghost = _around(gray, max(ghosts, key=lambda f: f[14]))
-    main = _around(gray, (x, y, w, h))
+    ghost = _around(full, max(ghosts, key=lambda f: f[14])[:4] / s)      # compare at full detail
+    main = _around(full, face_box)
     main = cv2.resize(main, (ghost.shape[1], ghost.shape[0]), interpolation=cv2.INTER_AREA)   # same loss of detail
 
     def embed(img: np.ndarray) -> Optional[np.ndarray]:
