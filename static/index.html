@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VeriBorder AI — Document Forensics &amp; Biometric Verification</title>
-  <meta name="description" content="Spot forged, tampered and borrowed IDs in under 2 seconds: ICAO 9303 MRZ check-digit math, Error Level Analysis pixel forensics, EXIF checks and live face matching with a RAM-only privacy mode.">
+  <meta name="description" content="Spot forged, tampered and borrowed IDs in seconds: ICAO 9303 MRZ check-digit math, Error Level Analysis pixel forensics, EXIF checks and live face matching with a RAM-only privacy mode.">
   <meta name="theme-color" content="#05070B">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2305070B'/%3E%3Cpath d='M8 16.5l5 5L24 10' fill='none' stroke='%233B82F6' stroke-width='3.5'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=20">
+  <link rel="stylesheet" href="/static/style.css?v=21">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
@@ -37,7 +37,7 @@
       <div class="container hero-grid">
         <div class="hero-copy" data-enter>
           <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>DOCUMENT FORENSICS &amp; BIOMETRIC VERIFICATION</p>
-          <h1>Spot Forged, Tampered &amp; Borrowed IDs in <span class="grad">Under 2 Seconds.</span></h1>
+          <h1>Spot Forged, Tampered &amp; Borrowed IDs in <span class="grad">Seconds.</span></h1>
           <p class="lede">Upload a passport, driver's license, or student photo ID alongside a live selfie. VeriBorder AI inspects optical clarity, validates ICAO 9303 MRZ check-digits, runs Error Level Analysis pixel forensics, and verifies facial identity—with zero-retention RAM-only privacy.</p>
           <div class="cta-row">
             <a class="btn btn-primary btn-lg" href="#scanner" data-view="scanner">Start Live Scan <span class="arrow" aria-hidden="true">→</span></a>
@@ -513,7 +513,7 @@
       <div class="container" data-enter>
         <p class="eyebrow eyebrow-plain">HOW IT WORKS</p>
         <h1>Six stages, one auditable verdict</h1>
-        <p class="lede">Every scan runs the same pipeline, from the photo to a verdict with plain-English reasons, in under 2 seconds on a normal laptop.</p>
+        <p class="lede">Every scan runs the same pipeline, from the photo to a verdict with plain-English reasons. It takes about 1.4 seconds on our test machine and about 15 seconds on the free public server.</p>
       </div>
     </section>
     <main class="container section-tight">
@@ -570,7 +570,7 @@
     </section>
     <main class="container section-tight">
       <div class="grid-2">
-        <article class="card spotlight-card" data-enter><span class="tile-num">01</span><h3>Sub-2s Verification Latency</h3><p>Manual inspection of a document takes minutes. On the 15 test specimens VeriBorder averages about 1.4 seconds per scan on our test machine, so queues keep moving.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">01</span><h3>A Verdict in Seconds</h3><p>Manual inspection of a document takes minutes. On the 15 test specimens VeriBorder averages about 1.4 seconds per scan on our test machine. The free public server took about 15 seconds in our check.</p></article>
         <article class="card spotlight-card" data-enter><span class="tile-num">02</span><h3>Catches Invisible Pixel Edits</h3><p>Altered birth dates, spliced portraits and editing-software traces that the eye cannot see are exposed by check-digit math, Error Level Analysis and EXIF inspection.</p></article>
         <article class="card spotlight-card" data-enter><span class="tile-num">03</span><h3>Prevents False Rejections via Quality Gate</h3><p>A blurry or glare-washed photo is sent back with “Check Again” instead of being called fake, so genuine travellers are not turned away because of a bad camera.</p></article>
         <article class="card spotlight-card" data-enter><span class="tile-num">04</span><h3>Zero-Retention Privacy Compliance</h3><p>Privacy Shield screens in RAM only and masks ID numbers. Only an anonymous verdict count is logged, and PDF reports are generated on request.</p></article>
@@ -638,7 +638,7 @@
           <div><dt class="num">90.5%</dt><dd><strong>Right verdicts on 200 IDs kept aside for scoring</strong>Up from 70% before we fixed the mistakes the practice IDs showed us. These are synthetic IDs. The full result is in the next section.</dd></div>
           <div><dt class="num">15 / 15</dt><dd><strong>Test specimens judged correctly</strong>All 5 genuine documents passed and all 10 forgeries were caught, including a swapped portrait, a retyped birth date, a pasted visa stamp and a reused face. We made these specimens ourselves, so this does not tell you its accuracy on real IDs.</dd></div>
           <div><dt class="num">29 / 29</dt><dd><strong>Automated checks passed</strong>These cover the specimens, a college ID without an MRZ, the watchlist, and that Privacy Shield saves no images or personal details.</dd></div>
-          <div><dt class="num">1.4 s</dt><dd><strong>Average time per specimen</strong>The slowest took about 2 s, measured on our test machine on 25 December 2026. The free public server has less power, so expect it to take longer.</dd></div>
+          <div><dt class="num">1.4 s</dt><dd><strong>Average time per specimen</strong>The slowest took about 2 s, measured on our test machine on 25 December 2026. The free public server has much less power: two scans there took about 15 and 17 seconds.</dd></div>
           <div><dt class="num">512 MB</dt><dd><strong>Memory limit it is built for</strong>The whole system is designed for a free server plan, using two small face models instead of a large AI framework.</dd></div>
         </dl>
       </div>
@@ -759,6 +759,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=20" defer></script>
+  <script src="/static/app.js?v=21" defer></script>
 </body>
 </html>
