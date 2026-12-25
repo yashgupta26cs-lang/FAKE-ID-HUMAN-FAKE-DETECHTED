@@ -1,0 +1,10 @@
+.git/
+__pycache__/
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+veriborder.db*
+specimens/
+tests/
+.env

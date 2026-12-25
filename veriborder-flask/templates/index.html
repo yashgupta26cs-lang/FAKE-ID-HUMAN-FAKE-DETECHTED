@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VeriBorder AI: document screening</title>
+  <meta name="description" content="Checks identity documents for forgery and compares the portrait with a live face. Images are processed in memory and never stored.">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=1) }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <h1>VeriBorder AI</h1>
+      <p>Identity document forensics and face check</p>
+      <p class="server" id="server" role="status">Connecting…</p>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="controls" aria-label="Input">
+      <form id="form">
+        <fieldset class="mode">
+          <legend>Document type</legend>
+          <label><input type="radio" name="mode" value="passport" checked><span>Passport</span></label>
+          <label><input type="radio" name="mode" value="general"><span>General photo ID</span></label>
+        </fieldset>
+        <p class="hint" id="mode-hint"></p>
+
+        <h2 id="document-title">Document</h2>
+        <label class="drop" id="drop">
+          <input type="file" id="document" accept="image/jpeg,image/png,image/webp" aria-labelledby="document-title">
+          <img id="document-preview" alt="" hidden>
+          <span id="document-text"><strong>Choose a photo or scan</strong> or drop it here<small>JPEG, PNG or WebP, up to 16 MB</small></span>
+        </label>
+
+        <h2>Live face <span class="optional">optional</span></h2>
+        <div class="face-row">
+          <label class="button"><input type="file" id="selfie" accept="image/jpeg,image/png,image/webp">Upload selfie</label>
+          <button type="button" class="button" id="open-camera">Use webcam</button>
+        </div>
+        <div class="frames" id="frames" hidden>
+          <div id="frame-images"></div>
+          <span id="frames-text"></span>
+          <button type="button" class="link" id="clear-selfie">Remove</button>
+        </div>
+
+        <button type="submit" class="primary" id="run" disabled>Screen document</button>
+        <p class="privacy"><strong>Privacy Shield on.</strong> Images are processed in memory only and never saved. Document numbers are masked.</p>
+      </form>
+
+      <h2>Test specimens</h2>
+      <p class="hint">Invented documents. One click screens them. The label shows the verdict to expect.</p>
+      <ol class="specimens" id="specimens"></ol>
+
+      <details class="watchlist" id="watchlist">
+        <summary>Watchlist</summary>
+        <p class="hint">Use invented numbers only. This list is shared by everyone who uses this server.</p>
+        <ul id="watchlist-entries"></ul>
+        <form id="watchlist-form">
+          <label>Document number<input name="number" required minlength="5" maxlength="30" autocomplete="off"></label>
+          <label>Reason<input name="reason" maxlength="120" autocomplete="off"></label>
+          <label id="admin-key-row" hidden>Admin key<input name="key" type="password" autocomplete="off"></label>
+          <button type="submit" class="button">Add to watchlist</button>
+        </form>
+        <p class="error" id="watchlist-error" role="alert" hidden></p>
+      </details>
+    </section>
+
+    <section class="results" id="results" aria-label="Result" tabindex="-1">
+      <div id="empty">
+        <h2>No document screened yet</h2>
+        <p>Add a document or pick a test specimen. The report shows a verdict, a Trust Score from 0 to 100, and what each check found:</p>
+        <dl>
+          <dt>Image quality</dt><dd>Is the photo sharp and free of glare? If not, you are asked for a new one.</dd>
+          <dt>Text and MRZ</dt><dd>Is the text consistent, and do the passport check digits add up?</dd>
+          <dt>Pixel and metadata forensics</dt><dd>Was something pasted in, retouched, or saved by an image editor?</dd>
+          <dt>Face and liveness</dt><dd>Is it the same person, and do two webcam frames move like a real face?</dd>
+          <dt>Watchlist</dt><dd>Is the document number flagged?</dd>
+        </dl>
+      </div>
+
+      <div id="busy" hidden role="status">
+        <h2>Screening the document</h2>
+        <div class="progress"><span></span></div>
+        <p id="busy-text"></p>
+      </div>
+
+      <div id="failure" role="alert" hidden>
+        <h2>The document could not be screened</h2>
+        <p id="failure-text"></p>
+      </div>
+
+      <article id="report" hidden>
+        <header class="verdict" id="verdict">
+          <div>
+            <p class="verdict-word" id="verdict-word"></p>
+            <p id="headline"></p>
+          </div>
+          <p class="score"><span id="score"></span><small>of 100<br>Trust Score</small></p>
+        </header>
+        <div class="gauge" id="gauge" role="img">
+          <div class="gauge-track"><i class="zone-fake"></i><i class="zone-check"></i><i class="zone-real"></i><b id="needle"></b></div>
+          <div class="gauge-labels" aria-hidden="true"><span>0 to 49 FAKE</span><span>50 to 74 CHECK AGAIN</span><span>75 to 100 REAL</span></div>
+        </div>
+        <p class="note" id="score-note"></p>
+
+        <div class="advice" id="advice" hidden>
+          <h3>How to take a better photo</h3>
+          <ul id="advice-list"></ul>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="primary" id="download">Download PDF Audit Report</button>
+          <span class="error" id="download-error" role="alert"></span>
+        </div>
+
+        <h3>Extracted data</h3>
+        <dl class="fields" id="fields"></dl>
+
+        <h3>Findings by module</h3>
+        <div id="modules"></div>
+
+        <div id="heatmap-block">
+          <h3>Error level analysis heatmap</h3>
+          <figure>
+            <img id="heatmap" alt="Heatmap of how strongly each area changes when the picture is saved again">
+            <figcaption>Dark areas hardly change when the picture is saved again, bright areas change more. Text is always a little brighter. A white frame marks an area that stands out from comparable ones.</figcaption>
+          </figure>
+        </div>
+        <p class="note" id="meta"></p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="foot">VeriBorder AI is a learning project and a screening aid. REAL means that no check found a problem. It does not prove that a document is genuine.</footer>
+
+  <dialog id="camera" aria-labelledby="camera-title">
+    <h2 id="camera-title">Webcam check</h2>
+    <p id="camera-text">Two pictures are taken 0.8 seconds apart. <strong>Turn your head slightly</strong> after you press the button, so the app can tell you from a printed photo.</p>
+    <video id="video" autoplay playsinline muted></video>
+    <p class="error" id="camera-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="button" id="close-camera">Cancel</button>
+      <button type="button" class="primary" id="capture" disabled>Take 2 pictures</button>
+    </div>
+  </dialog>
+
+  <script src="{{ url_for('static', filename='app.js', v=1) }}" defer></script>
+</body>
+</html>

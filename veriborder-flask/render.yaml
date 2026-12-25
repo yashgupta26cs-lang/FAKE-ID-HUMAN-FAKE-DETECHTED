@@ -1,0 +1,22 @@
+# Render Blueprint. When you create it, set "Blueprint Path" to veriborder-flask/render.yaml.
+# If you move this folder into its own repository, delete the rootDir line.
+services:
+  - type: web
+    name: veriborder-flask
+    runtime: docker
+    plan: free
+    rootDir: veriborder-flask
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: gunicorn app:app --bind 0.0.0.0:10000 --workers 1 --threads 2 --timeout 120 --worker-tmp-dir /dev/shm
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: VERIBORDER_SECRET          # signs results, so PDF reports survive a restart
+        generateValue: true
+      - key: VERIBORDER_AUDIT_LOG       # "1" keeps masked, non-personal log rows
+        value: "0"
+      # Set this in the dashboard to protect adding and removing watchlist entries.
+      - key: VERIBORDER_ADMIN_KEY
+        sync: false
