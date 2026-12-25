@@ -747,6 +747,14 @@
         return "Liveness / spoof warning: the webcam saw no natural movement, so a printed photo or a phone screen may have been shown instead of a live person.";
       case "LOW_IMAGE_QUALITY":
         return flag.detail || "The photo is too blurry or dark for reliable verification. Please retake or upload a clearer, well-lit photo.";
+      case "MRZ_UNREADABLE":
+      case "MRZ_MISSING":
+      case "PRINTED_DATE_MISMATCH":
+      case "GHOST_PORTRAIT_MISMATCH":
+      case "GHOST_PORTRAIT_DOUBT":
+      case "PHOTO_NOISE_MISMATCH":
+      case "PASTED_PATCH":
+        return flag.detail;
       case "BIOMETRIC_ERROR":
         return "The face comparison could not be completed.";
       default:
@@ -786,7 +794,8 @@
       const got = Array.from(new Set((mrz.fields_found || []).map((f) => names[f]).filter(Boolean)));
       passes.push(`The printed ${joinWords(got)} ${got.length > 1 ? "were" : "was"} read from the card${doc.expiry_date && !doc.is_expired ? `, which is valid until ${fmtDate(doc.expiry_date)}` : ""}. No machine-readable zone is needed for this type of ID.`);
     }
-    const clean = !ela.tampered && !ela.error;
+    const pasted = ["GHOST_PORTRAIT_MISMATCH", "GHOST_PORTRAIT_DOUBT", "PHOTO_NOISE_MISMATCH", "PASTED_PATCH", "PRINTED_DATE_MISMATCH"];
+    const clean = !ela.tampered && !ela.error && !flags.some((f) => pasted.includes(f.code));
     const unlisted = !watch.hit && Boolean(doc.doc_number);
     if (clean && unlisted) passes.push("No signs of digital editing were found, and the document number is not on the watchlist.");
     else if (clean) passes.push("No signs of digital editing were found in the document image.");
@@ -928,6 +937,7 @@
         : statusText("Licence number not verified", "review");
     } else if (!mrz.mrz_found && data.doc_mode === "general") checkDigits = statusText("Not applicable (general photo ID)", "real");
     else if (!mrz.mrz_found) checkDigits = statusText("No machine-readable zone found (scored as general photo ID)", "review");
+    else if (mrz.mrz_unreadable) checkDigits = statusText("Not readable, retake the photo", "review");
     else if (mrz.checksum_valid) checkDigits = statusText("All valid", "real");
     else checkDigits = statusText("Mismatch", "fake");
 
