@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=16">
+  <link rel="stylesheet" href="/static/style.css?v=18">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
@@ -26,6 +26,7 @@
         <a class="nav-link" href="#where-used" data-view="where-used">Where It's Used</a>
         <a class="nav-link" href="#how-it-works" data-view="how-it-works">How It Works</a>
         <a class="nav-link" href="#uses-refs" data-view="uses-refs">Uses &amp; References</a>
+        <a class="nav-link" href="#compare" data-view="compare">Why VeriBorder</a>
       </nav>
     </div>
   </header>
@@ -593,6 +594,87 @@
     </main>
   </div>
 
+  <!-- ============================= WHY VERIBORDER ============================ -->
+  <!-- Claims about other products come from the pages in the source list, read on 25 Dec 2026.
+       Re-check them before changing a cell. Our own figures come from tests/verify_demo.py. -->
+  <div class="view" id="view-compare" hidden>
+    <section class="page-head">
+      <div class="container" data-enter>
+        <p class="eyebrow eyebrow-plain">WHY VERIBORDER</p>
+        <h1>Free, private, and it shows its working</h1>
+        <p class="lede">How VeriBorder compares with four commercial ID-checking services, where they are stronger, and what our own tests show so far.</p>
+      </div>
+    </section>
+    <main class="container section-tight">
+      <div class="grid-3">
+        <article class="card spotlight-card" data-enter><span class="tile-num">Price</span><h2>Anyone can try it</h2><p>Open the scanner and check an ID. There is no sign-up, no monthly plan and no charge per check, and the source code is public on <a href="https://github.com/yashgupta26cs-lang/FAKE-ID-HUMAN-FAKE-DETECHTED" target="_blank" rel="noopener">GitHub</a>.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">Evidence</span><h2>You see the numbers</h2><p>You get the check-digit results, the tamper heatmap and the face similarity behind each verdict, so you can question it instead of just trusting it.</p></article>
+        <article class="card spotlight-card" data-enter><span class="tile-num">Privacy</span><h2>Your ID image is not saved</h2><p>With Privacy Shield on, which is the default, images are checked in memory and never saved. ID numbers are masked and the log keeps no personal details.</p></article>
+      </div>
+
+      <div class="panel ledger-panel" data-enter>
+        <h2 class="sec-title">Side by side</h2>
+        <p class="cmp-note">Green marks the stronger answers in each row. On a phone, swipe the table sideways. Other companies' details come from their own public pages, read on 25 December 2026.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Comparison table, scrolls sideways on small screens">
+          <table class="ledger cmp">
+            <thead><tr><th scope="col">Question</th><th scope="col" class="us">VeriBorder</th><th scope="col">Stripe Identity</th><th scope="col">Veriff</th><th scope="col">Jumio</th><th scope="col">Entrust (Onfido)</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Price</th><td class="us"><b class="win">Free, no account</b></td><td>$1.50 per ID + selfie check, first 50 free <a class="src" href="#cs-1" data-src="cs-1" aria-label="Source 1">S1</a></td><td>$0.80 to $1.89 per check, from $49 a month <a class="src" href="#cs-5" data-src="cs-5" aria-label="Source 5">S5</a></td><td><span class="nf">Not stated on the pages we read</span></td><td><span class="nf">Not stated on the pages we read</span></td></tr>
+              <tr><th scope="row">What you see after a check</th><td class="us"><b class="win">The actual numbers:</b> trust score, each check digit, tamper heatmap, face similarity, plus a PDF</td><td>Low / elevated / high risk levels, shown to the business <a class="src" href="#cs-2" data-src="cs-2" aria-label="Source 2">S2</a></td><td>Decision with reason codes, such as “suspected document tampering” <a class="src" href="#cs-6" data-src="cs-6" aria-label="Source 6">S6</a></td><td><span class="nf">Not stated on the pages we read</span></td><td>A result for each check, returned to the business <a class="src" href="#cs-11" data-src="cs-11" aria-label="Source 11">S11</a></td></tr>
+              <tr><th scope="row">How long your ID and face data are kept</th><td class="us"><b class="win">ID images are not saved</b> with Privacy Shield on (the default). A face signature (up to 1 hour) and the text report (the last 60 scans) stay in memory only</td><td>Images typically 7 years, face data up to 1 year <a class="src" href="#cs-4" data-src="cs-4" aria-label="Source 4">S4</a></td><td>90 days, then 3 years in archive (Enterprise default) <a class="src" href="#cs-7" data-src="cs-7" aria-label="Source 7">S7</a></td><td>Face data up to 3 years <a class="src" href="#cs-9" data-src="cs-9" aria-label="Source 9">S9</a></td><td>Deleted after authentication, though partner companies follow their own schedules <a class="src" href="#cs-12" data-src="cs-12" aria-label="Source 12">S12</a></td></tr>
+              <tr><th scope="row">Documents covered</th><td class="us">Passports, visas and ID cards with an MRZ, driving licences and general photo IDs. Tested on made-up specimens only</td><td><b class="win">100+ countries</b> <a class="src" href="#cs-1" data-src="cs-1" aria-label="Source 1">S1</a></td><td><b class="win">230+ countries and territories</b> <a class="src" href="#cs-5" data-src="cs-5" aria-label="Source 5">S5</a></td><td><b class="win">5,000+ ID types, 200 countries and territories</b> <a class="src" href="#cs-8" data-src="cs-8" aria-label="Source 8">S8</a></td><td><b class="win">2,500+ documents, 195+ countries</b> <a class="src" href="#cs-10" data-src="cs-10" aria-label="Source 10">S10</a></td></tr>
+              <tr><th scope="row">Live-person check</th><td class="us">Simple head-movement check in the browser, not certified</td><td>Selfie liveness check <a class="src" href="#cs-2" data-src="cs-2" aria-label="Source 2">S2</a></td><td><b class="win">iBeta-conformant liveness</b> <a class="src" href="#cs-5" data-src="cs-5" aria-label="Source 5">S5</a></td><td>Selfie liveness check <a class="src" href="#cs-8" data-src="cs-8" aria-label="Source 8">S8</a></td><td><b class="win">iBeta Level 2 compliant (Motion)</b> <a class="src" href="#cs-13" data-src="cs-13" aria-label="Source 13">S13</a></td></tr>
+              <tr><th scope="row">Outside databases</th><td class="us">None. Only its own small watchlist</td><td><b class="win">Known fake-document templates</b> <a class="src" href="#cs-3" data-src="cs-3" aria-label="Source 3">S3</a></td><td><span class="nf">Not stated on the pages we read</span></td><td><span class="nf">Not stated on the pages we read</span></td><td><b class="win">Compromised documents, UK police lost and stolen list</b> <a class="src" href="#cs-11" data-src="cs-11" aria-label="Source 11">S11</a></td></tr>
+              <tr><th scope="row">Passport chip (NFC)</th><td class="us">No</td><td><span class="nf">Not stated on the pages we read</span></td><td><span class="nf">Not stated on the pages we read</span></td><td><b class="win">Yes</b> <a class="src" href="#cs-8" data-src="cs-8" aria-label="Source 8">S8</a></td><td><b class="win">Yes, in its mobile SDKs</b> <a class="src" href="#cs-11" data-src="cs-11" aria-label="Source 11">S11</a></td></tr>
+              <tr><th scope="row">Human reviewers</th><td class="us">No</td><td><b class="win">Yes</b> <a class="src" href="#cs-3" data-src="cs-3" aria-label="Source 3">S3</a></td><td><b class="win">Yes, on the Plus plan</b> <a class="src" href="#cs-5" data-src="cs-5" aria-label="Source 5">S5</a></td><td><span class="nf">Not stated on the pages we read</span></td><td><span class="nf">Not stated on the pages we read</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel scope-panel" data-enter>
+        <h2 class="sec-title">What it has achieved so far</h2>
+        <dl class="proof-list">
+          <div><dt class="num">15 / 15</dt><dd><strong>Test specimens judged correctly</strong>All 5 genuine documents passed and all 10 forgeries were caught, including a swapped portrait, a retyped birth date, a pasted visa stamp and a reused face. We made these specimens ourselves, so this does not tell you its accuracy on real IDs.</dd></div>
+          <div><dt class="num">29 / 29</dt><dd><strong>Automated checks passed</strong>These cover the specimens, a college ID without an MRZ, the watchlist, and that Privacy Shield saves no images or personal details.</dd></div>
+          <div><dt class="num">0.8 s</dt><dd><strong>Average time per specimen</strong>Slowest 1.2 s, measured on our test machine on 25 December 2026. The free public server has less power, so expect it to take longer.</dd></div>
+          <div><dt class="num">512 MB</dt><dd><strong>Memory limit it is built for</strong>The whole system is designed for a free server plan, using two small face models instead of a large AI framework.</dd></div>
+          <div class="is-pending" id="accuracy-500"><dt class="num">Pending</dt><dd><strong>500-ID accuracy test</strong>A larger test on 500 made-up IDs is running now. Its result will be shown here, good or bad.</dd></div>
+        </dl>
+      </div>
+
+      <div class="panel scope-panel" data-enter>
+        <h2 class="sec-title">What we do not claim</h2>
+        <p class="cmp-text">VeriBorder is a first-semester student project. It has not been tested on real IDs or by an independent lab, so we do not say it is more accurate than these companies. The problem is hard for everyone: when the US Department of Homeland Security tested seven document-checking systems, six missed its target for rejecting real IDs, accepting fakes, or both <a class="src" href="#cs-14" data-src="cs-14" aria-label="Source 14">S14</a>. VeriBorder has not taken that test.</p>
+      </div>
+
+      <div class="panel ledger-panel" data-enter>
+        <h2 class="sec-title">Sources</h2>
+        <div class="table-wrap">
+          <table class="ledger cmp-src">
+            <thead><tr><th scope="col">#</th><th scope="col">Page</th><th scope="col">Published by</th><th scope="col">Used for</th></tr></thead>
+            <tbody>
+              <tr id="cs-1"><td class="num">S1</td><td><a href="https://www.stripe.com/identity" target="_blank" rel="noopener">Stripe Identity product page</a></td><td>Stripe</td><td>Price, free checks, countries</td></tr>
+              <tr id="cs-2"><td class="num">S2</td><td><a href="https://docs.stripe.com/identity/insights" target="_blank" rel="noopener">Stripe Identity: Insights</a></td><td>Stripe</td><td>What the business sees, duplicate selfies, selfie liveness</td></tr>
+              <tr id="cs-3"><td class="num">S3</td><td><a href="https://docs.stripe.com/identity/verification-checks.md?type=document" target="_blank" rel="noopener">Stripe Identity: Document checks</a></td><td>Stripe</td><td>Fake-template database, manual reviewers</td></tr>
+              <tr id="cs-4"><td class="num">S4</td><td><a href="https://support.stripe.com/questions/managing-your-id-verification-information" target="_blank" rel="noopener">Managing your ID verification information</a></td><td>Stripe Support</td><td>How long data is kept</td></tr>
+              <tr id="cs-5"><td class="num">S5</td><td><a href="https://www.veriff.com/pricing" target="_blank" rel="noopener">Veriff plans and pricing</a></td><td>Veriff</td><td>Price, coverage, liveness, human review</td></tr>
+              <tr id="cs-6"><td class="num">S6</td><td><a href="https://devdocs.veriff.com/docs/granular-reason-codes" target="_blank" rel="noopener">Veriff granular reason codes</a></td><td>Veriff</td><td>Tampering reason codes</td></tr>
+              <tr id="cs-7"><td class="num">S7</td><td><a href="https://www.veriff.com/data-retention/ver-vdr-2301" target="_blank" rel="noopener">Veriff data retention</a></td><td>Veriff</td><td>How long session data is kept (Enterprise default)</td></tr>
+              <tr id="cs-8"><td class="num">S8</td><td><a href="https://jumio.com/features/" target="_blank" rel="noopener">Jumio features</a></td><td>Jumio</td><td>Coverage, liveness, NFC chip reading</td></tr>
+              <tr id="cs-9"><td class="num">S9</td><td><a href="https://www.jumio.com/privacy-center/privacy-notices/online-services-notice" target="_blank" rel="noopener">Jumio Online Services Privacy Notice</a></td><td>Jumio</td><td>How long face data is kept</td></tr>
+              <tr id="cs-10"><td class="num">S10</td><td><a href="https://www.entrust.com/products/identity-verification/document-verification/supported-documents/" target="_blank" rel="noopener">Entrust supported documents</a></td><td>Entrust (formerly Onfido)</td><td>Coverage</td></tr>
+              <tr id="cs-11"><td class="num">S11</td><td><a href="https://documentation.identity.entrust.com/guide/document-report/" target="_blank" rel="noopener">Entrust Document report</a></td><td>Entrust (formerly Onfido)</td><td>Result per check, stolen-document check, NFC</td></tr>
+              <tr id="cs-12"><td class="num">S12</td><td><a href="https://www.entrust.com/legal-compliance/data-privacy/identity-verification-privacy-statement" target="_blank" rel="noopener">Entrust identity verification privacy statement</a></td><td>Entrust (formerly Onfido)</td><td>How long data is kept</td></tr>
+              <tr id="cs-13"><td class="num">S13</td><td><a href="https://www.entrust.com/company/newsroom/onfido-launches-motion-the-next-generation-of-facial-biometric-technology" target="_blank" rel="noopener">Onfido Motion announcement (2022)</a></td><td>Entrust (formerly Onfido)</td><td>Liveness test level</td></tr>
+              <tr id="cs-14"><td class="num">S14</td><td><a href="https://www.biometricupdate.com/202602/dhs-rivr-results-suggest-most-id-document-validation-disastrously-ineffective" target="_blank" rel="noopener">Report on the DHS RIVR document results (Feb 2026)</a></td><td>Biometric Update</td><td>How seven document checkers did in a US government test</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+
   <footer class="footer">
     <div class="container footer-inner">
       <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
@@ -634,6 +716,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=16" defer></script>
+  <script src="/static/app.js?v=18" defer></script>
 </body>
 </html>

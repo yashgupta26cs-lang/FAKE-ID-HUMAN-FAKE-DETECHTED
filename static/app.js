@@ -1565,14 +1565,19 @@
   // Show/hide views; each view's [data-enter] elements then rise in with a 60 ms stagger.
   // The hash keeps the back button working.
   const VIEWS = { home: "view-home", scanner: "view-scanner", "where-used": "view-where-used",
-                  "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs" };
+                  "how-it-works": "view-how-it-works", "uses-refs": "view-uses-refs",
+                  compare: "view-compare" };
 
   function showView(name, push) {
     const key = VIEWS[name] ? name : "home";
     for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== key;
     document.querySelectorAll("[data-view]").forEach((a) => {
       if (a.classList.contains("nav-link")) {
-        if (a.dataset.view === key) a.setAttribute("aria-current", "page");
+        if (a.dataset.view === key) {
+          a.setAttribute("aria-current", "page");
+          const bar = a.parentElement;            // on phones the links scroll sideways: keep the current one in view
+          bar.scrollLeft = a.offsetLeft - bar.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2;
+        }
         else a.removeAttribute("aria-current");
       }
     });
@@ -1584,6 +1589,15 @@
   document.querySelectorAll("[data-view]").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault();
     showView(a.dataset.view, true);
+  }));
+  // Source markers (S1, S2...) scroll to their row without changing the view hash.
+  document.querySelectorAll("[data-src]").forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault();
+    const row = $(a.dataset.src);
+    document.querySelectorAll(".is-cited").forEach((n) => n.classList.remove("is-cited"));
+    row.classList.add("is-cited");
+    row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+    row.querySelector("a").focus({ preventScroll: true });
   }));
   window.addEventListener("popstate", () => showView(location.hash.slice(1), false));
 

@@ -43,6 +43,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.formparsers import MultiPartParser
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -158,6 +159,11 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+# Starlette moves any upload over 1 MB to a temporary file on disk while it parses the form.
+# Raise that to the upload limit so Privacy Shield scans really stay in memory. Larger files are
+# still parsed through disk, then refused with 413, so they cannot fill the RAM.
+MultiPartParser.max_file_size = MAX_UPLOAD_BYTES + 1
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.environ.get("VERIBORDER_CORS_ORIGINS", "*").split(","),
