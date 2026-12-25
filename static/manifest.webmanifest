@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "VeriBorder AI",
+  "short_name": "VeriBorder",
+  "description": "Check a passport, licence or photo ID for signs of forgery and match it to a live face.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#05070B",
+  "theme_color": "#05070B",
+  "categories": ["security", "education", "utilities"],
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Scan an ID", "url": "/scanner", "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "screenshots": [
+    { "src": "/static/icons/screen-phone.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "Live Scanner on a phone" },
+    { "src": "/static/icons/screen-wide.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "VeriBorder home page" }
+  ]
+}
