@@ -513,7 +513,6 @@ def screen(
         verifier.auto_align_document,
         lambda exc: {"applied": False, "reason": f"alignment failed: {exc}", "image": doc_bgr},
         doc_src, aligned_out)
-    del doc_src
     read_bgr = alignment.get("image")
     if read_bgr is None:
         read_bgr = doc_bgr
@@ -542,7 +541,7 @@ def screen(
                                      "checksum_errors": [], "mode": "general"}, read_bgr)
         return _run(verifier.extract_and_verify_mrz,
                     lambda exc: {"mrz_found": False, "ocr_ok": False, "ocr_error": f"MRZ layer failed: {exc}",
-                                 "checksum_errors": []}, read_bgr)
+                                 "checksum_errors": []}, read_bgr, alignment.get("image_full"))
 
     ocr_future = _pool().submit(_ocr)
 
@@ -574,7 +573,13 @@ def screen(
     proof["document_face"] = _face_crop(read_bgr, (bio.get("document_face") or {}).get("box"))
     proof["selfie_face"] = _face_crop(selfie_bgr, (bio.get("selfie_face") or {}).get("box"))
 
+    # Photo substitution: main photo against ghost portrait and page grain
+    portrait, timings["portrait_ms"] = _run(verifier.check_portrait, lambda exc: {"error": f"portrait check failed: {exc}"},
+                                            alignment, bio, doc_src)
+    del doc_src
+
     mrz, timings["ocr_ms"] = ocr_future.result()
+    alignment.pop("image_full", None)
     timings["mrz_ms"] = timings["ocr_ms"]          # older clients read this key
 
     # Database intelligence (watchlist + same face under another identity)
@@ -589,7 +594,8 @@ def screen(
     timings["database_ms"] = round((time.perf_counter() - t) * 1000, 1)
 
     # Layer 4 - Verdict
-    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata, live, doc_mode=mode)
+    risk = verifier.compute_risk_verdict(ela, mrz, bio, blacklist_hit, duplicates, metadata, live, doc_mode=mode,
+                                         portrait=portrait)
     if bio.get("status") == "ERROR":
         risk["flags"].append({"code": "BIOMETRIC_ERROR", "severity": "HIGH", "title": "Biometric layer error",
                               "detail": bio.get("error"), "penalty": 0, "layer": "BIOMETRIC"})
@@ -617,6 +623,8 @@ def screen(
         mrz_line = f"MRZ Composite Check: {'PASS' if details['composite'].get('valid') else 'FAIL'}"
     elif mrz.get("document_type") == "DL" and details:
         mrz_line = f"Licence Number Check: {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
+    elif mrz.get("mrz_unreadable"):
+        mrz_line = "MRZ: found but not readable, new photo needed"
     elif details:
         mrz_line = f"MRZ Check Digits ({mrz.get('mrz_type')}): {'PASS' if mrz.get('checksum_valid') else 'FAIL'}"
     elif mode == "general":
@@ -685,8 +693,9 @@ def screen(
         "layers": {
             "ela": ela_public,
             "metadata": metadata,
-            "alignment": {k: v for k, v in alignment.items() if k not in ("path", "image")},
+            "alignment": {k: v for k, v in alignment.items() if k not in ("path", "image", "image_full")},
             "liveness": live,
+            "portrait": portrait,
             "mrz": mrz_public,
             "biometric": bio_public,
             "watchlist": {"hit": blacklist_hit is not None, "record": blacklist_hit},
