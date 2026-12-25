@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=18">
+  <link rel="stylesheet" href="/static/style.css?v=19">
 </head>
 <body>
   <!-- ================================ NAVBAR ================================ -->
@@ -44,7 +44,7 @@
             <a class="textlink" href="#showcase" data-scroll="showcase">See How Detection Works <span class="arrow arrow-down" aria-hidden="true">↓</span></a>
           </div>
           <ul class="spec-strip">
-            <li><span class="spec-k">~1.8s</span> Average Screening</li>
+            <li><span class="spec-k">~0.8s</span> Average on Our Test Machine</li>
             <li><span class="spec-k">4-Layer</span> Forensic Engine</li>
             <li><span class="spec-k">Zero Storage</span> RAM-Only Privacy Shield</li>
           </ul>
@@ -55,7 +55,7 @@
           <div class="console-bar">
             <span class="console-dot" aria-hidden="true"></span>
             <span class="console-title">SPECIMEN INSPECTION</span>
-            <span class="console-fps num">TD3 · ICAO 9303</span>
+            <span class="console-fps num">EXAMPLE VALUES</span>
           </div>
           <div class="doc-card" id="doc-card">
             <div class="doc-sheen" aria-hidden="true"></div>
@@ -103,7 +103,7 @@
         <div class="section-head" data-enter>
           <p class="eyebrow eyebrow-plain">DETECTION</p>
           <h2>What VeriBorder Looks At</h2>
-          <p class="lede">Four independent checks run on every scan. Each one catches a different way an ID gets faked.</p>
+          <p class="lede">Four independent checks run on every scan. Each one catches a different way an ID gets faked. The figures in the drawings are examples.</p>
         </div>
         <div class="show-grid">
           <!-- 01 ELA -->
@@ -187,7 +187,7 @@
                 <div class="bio-frame"><span class="bio-tag mono">LIVE FRAME</span><div class="emb" data-seed="3" data-jitter="1"></div><span class="bio-cap mono">128-D embedding</span></div>
               </div>
               <div class="bio-match">
-                <div class="gauge-row"><span class="mono">Face similarity</span><span class="mono bio-val" data-to="94.2" data-dec="1" data-suffix="%">0.0%</span></div>
+                <div class="gauge-row"><span class="mono">Face similarity (example)</span><span class="mono bio-val" data-to="94.2" data-dec="1" data-suffix="%">0.0%</span></div>
                 <div class="gauge-track"><div class="gauge-fill is-real" style="--w:94.2%"></div></div>
                 <p class="bio-live mono"><span class="pulse-dot" aria-hidden="true"></span>2-Frame Motion Liveness: PASSED</p>
               </div>
@@ -643,6 +643,29 @@
         </dl>
       </div>
 
+      <div class="panel ledger-panel" data-enter>
+        <h2 class="sec-title">How each fake was caught</h2>
+        <p class="cmp-note">The 10 forged specimens and the checks that raised a critical alert on each one. Six of the ten were caught by more than one check. You can run every one yourself from “Load Test Sample” in the <a href="#scanner" data-view="scanner">Live Scanner</a>.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Forgery results table, scrolls sideways on small screens">
+          <table class="ledger cmp cmp-hits">
+            <thead><tr><th scope="col">Fake</th><th scope="col">Number maths</th><th scope="col">Pixel edits</th><th scope="col">Editing software</th><th scope="col">Face</th><th scope="col">Watchlist or expiry</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Retyped birth date</th><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">Swapped portrait</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Face mismatch</span></td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">Pasted visa stamp</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">File re-saved in Photoshop</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Caught</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">Number on the watchlist</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Watchlist</span></td></tr>
+              <tr><th scope="row">Expired passport</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Expired</span></td></tr>
+              <tr><th scope="row">Same face, second identity</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Reused face</span></td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">Cloned passport, new portrait</th><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Reused face</span>*</td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+              <tr><th scope="row">Forged crew travel ID</th><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="miss" aria-label="Not triggered">·</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Reused face</span>*</td><td><span class="hit">Watchlist</span></td></tr>
+              <tr><th scope="row">Fake driving licence</th><td><span class="hit">Licence number</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Caught</span></td><td><span class="hit">Reused face</span>*</td><td><span class="miss" aria-label="Not triggered">·</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="cmp-foot">* Some specimens share the same made-up faces, so these reused-face alerts partly come from how we built the test set.</p>
+      </div>
+
       <div class="panel scope-panel" data-enter>
         <h2 class="sec-title">What we do not claim</h2>
         <p class="cmp-text">VeriBorder is a first-semester student project. It has not been tested on real IDs or by an independent lab, so we do not say it is more accurate than these companies. The problem is hard for everyone: when the US Department of Homeland Security tested seven document-checking systems, six missed its target for rejecting real IDs, accepting fakes, or both <a class="src" href="#cs-14" data-src="cs-14" aria-label="Source 14">S14</a>. VeriBorder has not taken that test.</p>
@@ -716,6 +739,6 @@
     </div>
   </dialog>
 
-  <script src="/static/app.js?v=18" defer></script>
+  <script src="/static/app.js?v=19" defer></script>
 </body>
 </html>

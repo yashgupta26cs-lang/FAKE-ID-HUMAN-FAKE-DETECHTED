@@ -754,6 +754,11 @@ select:disabled { color: var(--text-muted); cursor: wait; }
 .cmp td.us { background: rgba(37, 99, 235, 0.08); color: var(--text-body); }
 .cmp .win { font-weight: 600; color: var(--status-real); }
 .cmp .nf { color: var(--text-secondary); font-style: italic; }
+.cmp-hits { min-width: 860px; }
+.cmp-hits th:first-child { width: 230px; }
+.hit { font-weight: 600; color: var(--status-real); }
+.miss { color: var(--text-secondary); }
+.cmp-foot { margin-top: 12px; max-width: 80ch; font-size: 13px; color: var(--text-secondary); }
 .src { font-family: var(--mono); font-size: 11px; text-decoration: none; }
 .src:hover { text-decoration: underline; }
 .is-cited td { background: rgba(37, 99, 235, 0.16); }
@@ -781,6 +786,8 @@ select:disabled { color: var(--text-muted); cursor: wait; }
   .cmp { min-width: 960px; }
   .cmp-src { min-width: 640px; }
   .cmp th:first-child { width: 112px; }
+  .cmp-hits { min-width: 720px; }
+  .cmp-hits th:first-child { width: 130px; }
   .proof-list div { grid-template-columns: 1fr; gap: 4px; }
   .cta-row .textlink { justify-content: center; flex: 1 1 100%; }
   .viz { height: auto; min-height: 220px; padding: 16px; }
